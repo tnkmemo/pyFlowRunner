@@ -1,0 +1,417 @@
+{
+  "project_name": "Runner 機能検証サンプル",
+  "tasks": [
+    {
+      "id": "T001",
+      "name": "仕様書の行数を集計する",
+      "inputs": [
+        "SPEC"
+      ],
+      "outputs": [
+        "LINE_COUNT"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\nsource = Path(context['inputs']['SPEC'])\ncount = len(source.read_text(encoding='utf-8').splitlines())\noutput.write_text(f'{count}\\n', encoding='utf-8')\n"
+        ]
+      }
+    },
+    {
+      "id": "T002",
+      "name": "行数レポートを作成する",
+      "inputs": [
+        "LINE_COUNT",
+        "SPEC",
+        "SOURCE_DIR"
+      ],
+      "outputs": [
+        "REPORT"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\ninputs = {key: Path(value) for key, value in context['inputs'].items()}\ncount = int(inputs['LINE_COUNT'].read_text(encoding='utf-8'))\nassert inputs['SPEC'].is_file()\nnote = (inputs['SOURCE_DIR'] / 'note.txt').read_text(encoding='utf-8')\noutput.write_text(f'SPEC.md の行数: {count}\\n{note}', encoding='utf-8')\n"
+        ]
+      }
+    },
+    {
+      "id": "IMPORT_SPEC",
+      "name": "CommandなしでSPECの事前検証結果を再利用",
+      "inputs": [],
+      "outputs": [
+        "SPEC"
+      ]
+    },
+    {
+      "id": "BUILD_DIR",
+      "name": "0入力からディレクトリを生成",
+      "inputs": [],
+      "outputs": [
+        "BUILT_DIR"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\noutput.mkdir()\n(output / 'data.txt').write_text('sample\\n', encoding='utf-8')\n"
+        ]
+      }
+    },
+    {
+      "id": "CHECK_FAIL",
+      "name": "Checkerの終了コード1で不合格",
+      "inputs": [],
+      "outputs": [
+        "REJECTED"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
+        ]
+      }
+    },
+    {
+      "id": "CHECK_ERROR",
+      "name": "Checkerの終了コード2でエラー",
+      "inputs": [],
+      "outputs": [
+        "CHECKER_ERROR"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
+        ]
+      }
+    },
+    {
+      "id": "COMMAND_ERROR",
+      "name": "Commandの非0終了でCheckerを省略",
+      "inputs": [],
+      "outputs": [
+        "COMMAND_ERROR"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import sys\nprint('command failed', file=sys.stderr)\nsys.exit(3)"
+        ]
+      }
+    },
+    {
+      "id": "NO_OUTPUT",
+      "name": "Command成功後に成果物が欠損",
+      "inputs": [],
+      "outputs": [
+        "NO_OUTPUT"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "WRONG_TYPE",
+      "name": "出力の型が宣言と不一致",
+      "inputs": [],
+      "outputs": [
+        "WRONG_TYPE"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
+        ]
+      }
+    },
+    {
+      "id": "NO_COMMAND",
+      "name": "Commandもsourceもない成果物が欠損",
+      "inputs": [],
+      "outputs": [
+        "NO_COMMAND"
+      ]
+    },
+    {
+      "id": "BLOCKED_BOTH",
+      "name": "依存Taskと入力Artifactの両方でスキップ",
+      "inputs": [
+        "MISSING_SOURCE",
+        "REJECTED"
+      ],
+      "outputs": [
+        "BLOCKED_BOTH"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
+        ]
+      }
+    },
+    {
+      "id": "BLOCKED_INPUT",
+      "name": "外部入力の欠損でスキップ",
+      "inputs": [
+        "MISSING_SOURCE"
+      ],
+      "outputs": [
+        "BLOCKED_INPUT"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
+        ]
+      }
+    },
+    {
+      "id": "COMMAND_TIMEOUT",
+      "name": "実行中のログを残してCommandがタイムアウト",
+      "inputs": [],
+      "outputs": [
+        "COMMAND_TIMEOUT"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import time\nprint('before timeout', flush=True)\ntime.sleep(3)"
+        ]
+      }
+    },
+    {
+      "id": "CHECKER_TIMEOUT",
+      "name": "実行中のレポートを残してCheckerがタイムアウト",
+      "inputs": [],
+      "outputs": [
+        "CHECKER_TIMEOUT"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
+        ]
+      }
+    },
+    {
+      "id": "COMMAND_START_ERROR",
+      "name": "Commandを起動できない",
+      "inputs": [],
+      "outputs": [
+        "COMMAND_START_ERROR"
+      ],
+      "command": {
+        "exec": "./missing-sample-command"
+      }
+    },
+    {
+      "id": "CHECKER_START_ERROR",
+      "name": "Checkerを起動できない",
+      "inputs": [],
+      "outputs": [
+        "CHECKER_START_ERROR"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
+        ]
+      }
+    },
+    {
+      "id": "INDEPENDENT",
+      "name": "失敗後も独立Taskを実行",
+      "inputs": [],
+      "outputs": [
+        "INDEPENDENT"
+      ],
+      "command": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
+        ]
+      }
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "SPEC",
+      "link": "SPEC.md",
+      "source": "SPEC.md",
+      "checker": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\nassert context['task_id'] is None and context['inputs'] == {}\nassert output.is_file()\nprint('SPEC.md source check passed.')\n"
+        ]
+      }
+    },
+    {
+      "id": "LINE_COUNT",
+      "link": "results/line-count.txt",
+      "checker": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\nvalue = output.read_text(encoding='utf-8').strip()\npassed = value.isdecimal() and int(value) > 0\nprint('Line count is positive.' if passed else 'Expected a positive line count.')\nsys.exit(0 if passed else 1)\n"
+        ]
+      }
+    },
+    {
+      "id": "REPORT",
+      "link": "results/report.txt"
+    },
+    {
+      "id": "SOURCE_DIR",
+      "link": "C:\\Sample\\notes",
+      "type": "directory",
+      "source": "sample_inputs"
+    },
+    {
+      "id": "BUILT_DIR",
+      "link": "generated",
+      "type": "directory",
+      "checker": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\nassert (output / 'data.txt').read_text(encoding='utf-8') == 'sample\\n'\nprint('Directory content check passed.')\n"
+        ]
+      }
+    },
+    {
+      "id": "REJECTED",
+      "link": "rejected.txt",
+      "checker": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "print('Sample rejected')\nraise SystemExit(1)"
+        ]
+      }
+    },
+    {
+      "id": "CHECKER_ERROR",
+      "link": "checker_error.txt",
+      "checker": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "raise SystemExit(2)"
+        ]
+      }
+    },
+    {
+      "id": "COMMAND_ERROR",
+      "link": "command_error.txt",
+      "checker": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "raise SystemExit('This checker should not run')"
+        ]
+      }
+    },
+    {
+      "id": "NO_OUTPUT",
+      "link": "no_output.txt"
+    },
+    {
+      "id": "WRONG_TYPE",
+      "link": "wrong_type.txt",
+      "type": "directory"
+    },
+    {
+      "id": "NO_COMMAND",
+      "link": "no_command.txt"
+    },
+    {
+      "id": "MISSING_SOURCE",
+      "link": "missing_source.txt",
+      "source": "sample_inputs/missing.txt"
+    },
+    {
+      "id": "UNUSED_REJECTED",
+      "link": "unused_rejected.txt",
+      "source": "sample_inputs/note.txt",
+      "checker": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "raise SystemExit(1)"
+        ]
+      }
+    },
+    {
+      "id": "UNUSED_WRONG_TYPE",
+      "link": "unused_wrong_type.txt",
+      "source": "sample_inputs/note.txt",
+      "type": "directory"
+    },
+    {
+      "id": "BLOCKED_BOTH",
+      "link": "blocked_both.txt"
+    },
+    {
+      "id": "BLOCKED_INPUT",
+      "link": "blocked_input.txt"
+    },
+    {
+      "id": "COMMAND_TIMEOUT",
+      "link": "command_timeout.txt"
+    },
+    {
+      "id": "CHECKER_TIMEOUT",
+      "link": "checker_timeout.txt",
+      "checker": {
+        "exec": "python3",
+        "args": [
+          "-c",
+          "import time\nprint('before timeout', flush=True)\ntime.sleep(3)"
+        ]
+      }
+    },
+    {
+      "id": "COMMAND_START_ERROR",
+      "link": "command_start_error.txt"
+    },
+    {
+      "id": "CHECKER_START_ERROR",
+      "link": "checker_start_error.txt",
+      "checker": {
+        "exec": "./missing-sample-checker"
+      }
+    },
+    {
+      "id": "INDEPENDENT",
+      "link": "independent.txt"
+    }
+  ],
+  "dependencies": [
+    {
+      "from": "T001",
+      "to": "T002"
+    },
+    {
+      "from": "COMMAND_ERROR",
+      "to": "BLOCKED_BOTH"
+    }
+  ]
+}
