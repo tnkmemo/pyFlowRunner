@@ -22,8 +22,8 @@ PoCに含まない：並列実行、再試行・AI修正ループ、キャッシ
 ## 2. CLI
 
 ```bash
-python runner.py validate project.json
-python runner.py run project.json [--runs-dir DIR] [--timeout N]
+pyflowrunner validate project.json
+pyflowrunner run project.json [--runs-dir DIR] [--timeout N]
 ```
 
 - `validate` はJSONを解析し、構造・型・参照関係・依存関係を検証する。外部ファイルの存在・可読性、実行可能ファイルの存在・起動可否は確認せず、Command/Checkerを実行しない。

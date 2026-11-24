@@ -14,9 +14,8 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-import runner
+from pyflowrunner import runner
 
-SCRIPT = Path(runner.__file__).resolve()
 READ_CONTEXT = """
 import json, os, sys
 from pathlib import Path
@@ -56,7 +55,7 @@ class RunnerTests(unittest.TestCase):
         )), encoding="utf-8")
 
     def cli(self, *args):
-        return [sys.executable, str(SCRIPT), *args, str(self.project.relative_to(self.root))]
+        return ["pyflowrunner", *args, str(self.project.relative_to(self.root))]
 
     def invoke(self, action, *options):
         command = self.cli(action) + list(options)
@@ -198,7 +197,7 @@ print('task report')
     def test_copy_io_failure(self):
         (self.root / "file").touch()
         self.write([task("manual", "out")], [artifact("out", source=str(self.root / "file"))])
-        with patch("runner.shutil.copy2", side_effect=PermissionError(errno.EACCES, "denied")):
+        with patch.object(runner.shutil, "copy2", side_effect=PermissionError(errno.EACCES, "denied")):
             with patch("sys.stdout", new_callable=io.StringIO) as stdout, redirect_stderr(io.StringIO()):
                 self.assertEqual(runner.main(["run", str(self.project), "--runs-dir", str(self.root / "runs")]), 2)
         self.directory = Path(stdout.getvalue().strip())
@@ -301,13 +300,13 @@ time.sleep(30)
                     proc.communicate(timeout=3)
 
     def test_atomic_save_and_exclusive_run_id(self):
-        with patch("runner.secrets.token_hex", side_effect=["11111111", "11111111", "22222222"]):
-            with patch("runner.local_time", return_value=runner.local_time()):
+        with patch.object(runner.secrets, "token_hex", side_effect=["11111111", "11111111", "22222222"]):
+            with patch.object(runner, "local_time", return_value=runner.local_time()):
                 first = runner.create_run(self.root)
                 second = runner.create_run(self.root)
         self.assertNotEqual(first, second)
         target = first / "result.json"
-        with patch("runner.os.replace", wraps=os.replace) as replace:
+        with patch.object(runner.os, "replace", wraps=os.replace) as replace:
             runner.save_result(target, {"value": "日本語"})
         source, destination = replace.call_args.args
         self.assertEqual(source.parent, target.parent)

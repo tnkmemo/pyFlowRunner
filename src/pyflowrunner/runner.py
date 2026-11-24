@@ -15,7 +15,7 @@ from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
-from runner_config import ConfigError, load_project
+from .runner_config import ConfigError, load_project
 
 LOG_FILES = {
     "command_stdout": "command.stdout.log",

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyFlowRunner"
+version = "0.1.0"
+description = "Run pyTaskFlow projects and record task and artifact results."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+pyflowrunner = "pyflowrunner.runner:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
