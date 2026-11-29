@@ -2,6 +2,15 @@
   "project_name": "Runner 機能検証サンプル",
   "tasks": [
     {
+      "id": "RUN_BASH_SCRIPT",
+      "name": "Bash で run.sh を実行する",
+      "inputs": [],
+      "outputs": [
+        "SCRIPT_OUTPUT"
+      ],
+      "command": "./scripts/run.sh"
+    },
+    {
       "id": "T001",
       "name": "仕様書の行数を集計する",
       "inputs": [
@@ -10,13 +19,7 @@
       "outputs": [
         "LINE_COUNT"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\nsource = Path(context['inputs']['SPEC'])\ncount = len(source.read_text(encoding='utf-8').splitlines())\noutput.write_text(f'{count}\\n', encoding='utf-8')\n"
-        ]
-      }
+      "command": "./scripts/count_lines.py"
     },
     {
       "id": "T002",
@@ -29,13 +32,7 @@
       "outputs": [
         "REPORT"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\ninputs = {key: Path(value) for key, value in context['inputs'].items()}\ncount = int(inputs['LINE_COUNT'].read_text(encoding='utf-8'))\nassert inputs['SPEC'].is_file()\nnote = (inputs['SOURCE_DIR'] / 'note.txt').read_text(encoding='utf-8')\noutput.write_text(f'SPEC.md の行数: {count}\\n{note}', encoding='utf-8')\n"
-        ]
-      }
+      "command": "./scripts/write_report.py"
     },
     {
       "id": "IMPORT_SPEC",
@@ -52,13 +49,7 @@
       "outputs": [
         "BUILT_DIR"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\noutput.mkdir()\n(output / 'data.txt').write_text('sample\\n', encoding='utf-8')\n"
-        ]
-      }
+      "command": "./scripts/build_dir.py"
     },
     {
       "id": "CHECK_FAIL",
@@ -67,13 +58,7 @@
       "outputs": [
         "REJECTED"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
-        ]
-      }
+      "command": "./scripts/write_sample.py"
     },
     {
       "id": "CHECK_ERROR",
@@ -82,13 +67,7 @@
       "outputs": [
         "CHECKER_ERROR"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
-        ]
-      }
+      "command": "./scripts/write_sample.py"
     },
     {
       "id": "COMMAND_ERROR",
@@ -97,13 +76,7 @@
       "outputs": [
         "COMMAND_ERROR"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import sys\nprint('command failed', file=sys.stderr)\nsys.exit(3)"
-        ]
-      }
+      "command": "./scripts/command_error.py"
     },
     {
       "id": "NO_OUTPUT",
@@ -112,13 +85,7 @@
       "outputs": [
         "NO_OUTPUT"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "pass"
-        ]
-      }
+      "command": "./scripts/no_output.py"
     },
     {
       "id": "WRONG_TYPE",
@@ -127,13 +94,7 @@
       "outputs": [
         "WRONG_TYPE"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
-        ]
-      }
+      "command": "./scripts/write_sample.py"
     },
     {
       "id": "NO_COMMAND",
@@ -153,13 +114,7 @@
       "outputs": [
         "BLOCKED_BOTH"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
-        ]
-      }
+      "command": "./scripts/write_sample.py"
     },
     {
       "id": "BLOCKED_INPUT",
@@ -170,13 +125,7 @@
       "outputs": [
         "BLOCKED_INPUT"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
-        ]
-      }
+      "command": "./scripts/write_sample.py"
     },
     {
       "id": "COMMAND_TIMEOUT",
@@ -185,13 +134,7 @@
       "outputs": [
         "COMMAND_TIMEOUT"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import time\nprint('before timeout', flush=True)\ntime.sleep(3)"
-        ]
-      }
+      "command": "./scripts/command_timeout.py"
     },
     {
       "id": "CHECKER_TIMEOUT",
@@ -200,13 +143,7 @@
       "outputs": [
         "CHECKER_TIMEOUT"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
-        ]
-      }
+      "command": "./scripts/write_sample.py"
     },
     {
       "id": "COMMAND_START_ERROR",
@@ -215,9 +152,7 @@
       "outputs": [
         "COMMAND_START_ERROR"
       ],
-      "command": {
-        "exec": "./missing-sample-command"
-      }
+      "command": "./missing-sample-command"
     },
     {
       "id": "CHECKER_START_ERROR",
@@ -226,13 +161,7 @@
       "outputs": [
         "CHECKER_START_ERROR"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
-        ]
-      }
+      "command": "./scripts/write_sample.py"
     },
     {
       "id": "INDEPENDENT",
@@ -241,38 +170,24 @@
       "outputs": [
         "INDEPENDENT"
       ],
-      "command": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\noutput.write_text('sample\\n', encoding='utf-8')"
-        ]
-      }
+      "command": "./scripts/write_sample.py"
     }
   ],
   "artifacts": [
     {
+      "id": "SCRIPT_OUTPUT",
+      "link": "script-output.txt"
+    },
+    {
       "id": "SPEC",
       "link": "SPEC.md",
       "source": "SPEC.md",
-      "checker": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\nassert context['task_id'] is None and context['inputs'] == {}\nassert output.is_file()\nprint('SPEC.md source check passed.')\n"
-        ]
-      }
+      "checker": "./scripts/check_spec.py"
     },
     {
       "id": "LINE_COUNT",
       "link": "results/line-count.txt",
-      "checker": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\nvalue = output.read_text(encoding='utf-8').strip()\npassed = value.isdecimal() and int(value) > 0\nprint('Line count is positive.' if passed else 'Expected a positive line count.')\nsys.exit(0 if passed else 1)\n"
-        ]
-      }
+      "checker": "./scripts/check_line_count.py"
     },
     {
       "id": "REPORT",
@@ -288,46 +203,22 @@
       "id": "BUILT_DIR",
       "link": "generated",
       "type": "directory",
-      "checker": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import json, os, sys\nfrom pathlib import Path\ncontext_path = Path(os.environ['RUNNER_CONTEXT'])\nassert context_path.is_absolute() and context_path.parent == Path.cwd()\nassert sys.stdin.read() == ''\ncontext = json.loads(context_path.read_text(encoding='utf-8'))\noutput = Path(next(iter(context['outputs'].values())))\nassert output.is_absolute()\n\nassert (output / 'data.txt').read_text(encoding='utf-8') == 'sample\\n'\nprint('Directory content check passed.')\n"
-        ]
-      }
+      "checker": "./scripts/check_built_dir.py"
     },
     {
       "id": "REJECTED",
       "link": "rejected.txt",
-      "checker": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "print('Sample rejected')\nraise SystemExit(1)"
-        ]
-      }
+      "checker": "./scripts/check_rejected.py"
     },
     {
       "id": "CHECKER_ERROR",
       "link": "checker_error.txt",
-      "checker": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "raise SystemExit(2)"
-        ]
-      }
+      "checker": "./scripts/check_checker_error.py"
     },
     {
       "id": "COMMAND_ERROR",
       "link": "command_error.txt",
-      "checker": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "raise SystemExit('This checker should not run')"
-        ]
-      }
+      "checker": "./scripts/check_command_error.py"
     },
     {
       "id": "NO_OUTPUT",
@@ -351,13 +242,7 @@
       "id": "UNUSED_REJECTED",
       "link": "unused_rejected.txt",
       "source": "sample_inputs/note.txt",
-      "checker": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "raise SystemExit(1)"
-        ]
-      }
+      "checker": "./scripts/check_unused_rejected.py"
     },
     {
       "id": "UNUSED_WRONG_TYPE",
@@ -380,13 +265,7 @@
     {
       "id": "CHECKER_TIMEOUT",
       "link": "checker_timeout.txt",
-      "checker": {
-        "exec": "python3",
-        "args": [
-          "-c",
-          "import time\nprint('before timeout', flush=True)\ntime.sleep(3)"
-        ]
-      }
+      "checker": "./scripts/check_checker_timeout.py"
     },
     {
       "id": "COMMAND_START_ERROR",
@@ -395,9 +274,7 @@
     {
       "id": "CHECKER_START_ERROR",
       "link": "checker_start_error.txt",
-      "checker": {
-        "exec": "./missing-sample-checker"
-      }
+      "checker": "./missing-sample-checker"
     },
     {
       "id": "INDEPENDENT",

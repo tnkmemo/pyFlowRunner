@@ -1,7 +1,9 @@
 """Static validation and deterministic dependency ordering."""
 import heapq
 import json
+import os
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,7 +23,7 @@ class Artifact:
     basename: str
     type: str
     source: str | None
-    checker: list[str] | None
+    checker: Path | None
 
 
 @dataclass
@@ -47,11 +49,12 @@ def load_project(path: Path) -> Project:
         data = json.loads(path.read_text(encoding="utf-8"), parse_constant=invalid_constant)
     except (OSError, ValueError, RecursionError) as exc:
         raise ConfigError([("$", str(exc))]) from exc
-    return Validator().validate(data)
+    return Validator(path.absolute().parent).validate(data)
 
 
 class Validator:
-    def __init__(self):
+    def __init__(self, project_dir: Path):
+        self.project_dir = project_dir
         self.errors = []
 
     def error(self, where, message):
@@ -82,17 +85,34 @@ class Validator:
             return None
         return value
 
-    def program(self, obj, key, where):
-        spec = self.field(obj, key, dict, where)
-        if spec is None:
+    def executable(self, obj, key, where):
+        path = self.text(obj, key, where)
+        return self.project_dir / path if path is not None else None
+
+    def command(self, obj, where):
+        value = self.text(obj, "command", where)
+        if value is None:
             return None
-        where = f"{where}.{key}"
-        executable = self.text(spec, "exec", where, required=True)
-        args = self.field(spec, "args", list, where, default=[])
-        for index, arg in enumerate(args):
-            if not isinstance(arg, str) or "\0" in arg:
-                self.error(f"{where}.args[{index}]", "Expected a string without NUL.")
-        return [executable, *args] if executable is not None else None
+
+        local_path = self.project_dir / value
+        if os.path.isfile(local_path):
+            return [str(local_path)]
+
+        try:
+            argv = shlex.split(value)
+        except ValueError as exc:
+            self.error(f"{where}.command", str(exc))
+            return None
+        if not argv or not argv[0]:
+            self.error(f"{where}.command", "Expected a command with an executable.")
+            return None
+
+        executable = self.project_dir / argv[0]
+        if "/" in argv[0] or os.path.isfile(executable):
+            argv[0] = str(executable)
+        if Path(argv[0]).name == "bash" and len(argv) > 1 and argv[1] and not argv[1].startswith("-"):
+            argv[1] = str(self.project_dir / argv[1])
+        return argv
 
     def objects(self, root, key, *, required=False):
         values = self.field(root, key, list, "$", required=required)
@@ -123,7 +143,7 @@ class Validator:
             if kind not in {"file", "directory"}:
                 self.error(f"{where}.type", "Expected file or directory.")
             source = self.text(spec, "source", where)
-            checker = self.program(spec, "checker", where)
+            checker = self.executable(spec, "checker", where)
             if aid in artifacts:
                 self.error(f"{where}.id", f"Duplicate Artifact ID {aid!r}.")
             elif aid is not None:
@@ -135,7 +155,7 @@ class Validator:
         for where, spec in self.objects(root, "tasks", required=True):
             tid = self.identifier(spec.get("id"), f"{where}.id")
             name = self.field(spec, "name", str, where, default="")
-            command = self.program(spec, "command", where)
+            command = self.command(spec, where)
             references = {}
             for key in ("inputs", "outputs"):
                 values = self.field(spec, key, list, where, required=True)
@@ -168,7 +188,7 @@ class Validator:
                         self.error(f"{where}.outputs", f"Artifact {output!r} has multiple producers.")
                     else:
                         producers[output] = tid
-                    if artifacts[output].source is not None and isinstance(spec.get("command"), dict):
+                    if artifacts[output].source is not None and command is not None:
                         self.error(f"{where}.outputs", f"Command output {output!r} cannot have a source.")
 
         if isinstance(root.get("tasks"), list):

@@ -19,7 +19,7 @@ from pyflowrunner import runner
 READ_CONTEXT = """
 import json, os, sys
 from pathlib import Path
-context_path = Path(os.environ['RUNNER_CONTEXT'])
+context_path = Path(sys.argv[1])
 assert context_path.is_absolute() and context_path.parent == Path.cwd()
 assert not sys.stdin.read()
 context = json.loads(context_path.read_text())
@@ -27,10 +27,6 @@ output = Path(next(iter(context['outputs'].values())))
 assert output.is_absolute()
 """
 WRITE = READ_CONTEXT + "output.write_text('generated'); print('command output')"
-
-
-def program(code=WRITE):
-    return {"exec": sys.executable, "args": ["-c", code]}
 
 
 def task(tid, output, inputs=(), **fields):
@@ -48,6 +44,20 @@ class RunnerTests(unittest.TestCase):
         self.root = Path(directory.name)
         (self.root / "config").mkdir()
         self.project = self.root / "config" / "project.json"
+
+    def executable_script(self, code=WRITE):
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=self.project.parent,
+            prefix="test command ", suffix=".py", delete=False,
+        ) as script:
+            script.write(f"#!{sys.executable}\n")
+            script.write("import os, sys\n")
+            script.write("assert len(sys.argv) == 2\n")
+            script.write("assert sys.argv[1] == os.environ['RUNNER_CONTEXT']\n")
+            script.write(code + "\n")
+        path = Path(script.name)
+        path.chmod(0o755)
+        return f"./{path.name}"
 
     def write(self, tasks, artifacts, dependencies=(), **fields):
         self.project.write_text(json.dumps(dict(
@@ -84,11 +94,11 @@ class RunnerTests(unittest.TestCase):
                 task("bad/id", "a", ["a", "a", "unknown"], command={"exec": "", "args": [5]}),
                 dict(task("T", "a"), outputs=[]),
                 dict(task("U", "a"), outputs=["a", "b"]),
-                task("P", "a", command=program()),
+                task("P", "a", command=self.executable_script()),
                 task("Q", "a"),
                 task("Q", "b"),
             ],
-            [artifact("a", source="missing"), artifact("b", type=True),
+            [artifact("a", source="missing"), artifact("b", type=True, checker={"exec": "legacy"}),
              {"id": "c", "link": "../.."}],
             [{"from": "P", "to": "P"}, {"from": "unknown", "to": "U"},
              {"from": "P", "to": "Q"}, {"from": "Q", "to": "P"}],
@@ -101,12 +111,12 @@ class RunnerTests(unittest.TestCase):
                             "also be an input", "exactly one output", "multiple producers",
                             "cannot have a source", "requires a source", "Duplicate Task ID",
                             "depend on itself", "cycle", "safe basename", "artifacts[1].type",
-                            "command.args[0]"):
+                            "tasks[0].command", "artifacts[1].checker"):
                 self.assertIn(message, proc.stderr)
         self.assertFalse((self.root / "runs").exists())
 
     def test_static_validation_does_not_touch_paths_or_programs(self):
-        self.write([task("same", "same", ["input"], command={"exec": "/missing"}, status=99)],
+        self.write([task("same", "same", ["input"], command="/missing", status=99)],
                    [artifact("input", source="missing", name=False), artifact("same")])
         self.assertEqual(self.invoke("validate").returncode, 0)
         self.assertFalse((self.root / "runs").exists())
@@ -115,19 +125,19 @@ class RunnerTests(unittest.TestCase):
         (self.root / "source.txt").write_text("source")
         (self.root / "tree").mkdir()
         (self.root / "tree" / "data").write_text("nested")
-        checker = program(READ_CONTEXT + """
+        checker = self.executable_script(READ_CONTEXT + """
 assert context == {'task_id': None, 'inputs': {}, 'outputs': {'source': str(output)}}
 assert output.read_text() == 'source'
 print('external report')
 """)
-        consumer = program(READ_CONTEXT + """
+        consumer = self.executable_script(READ_CONTEXT + """
 assert os.environ['RUNNER_TEST_PARENT'] == 'inherited'
 assert Path(context['inputs']['source']).name == 'source.txt'
 assert Path(context['inputs']['source']).read_text() == 'source'
 assert (Path(context['inputs']['tree']) / 'data').read_text() == 'nested'
 output.write_text('generated')
 """)
-        task_checker = program(READ_CONTEXT + """
+        task_checker = self.executable_script(READ_CONTEXT + """
 assert context['task_id'] == 'first'
 assert output.read_text() == 'generated'
 print('task report')
@@ -135,7 +145,7 @@ print('task report')
         self.write(
             [task("first", "a", ["source", "tree"], command=consumer),
              task("manual", "source"), task("second", "b", ["source", "tree"], command=consumer),
-             task("last", "c", command=program())],
+             task("last", "c", command=self.executable_script())],
             [artifact("source", link=r"C:\Project\source.txt", source="source.txt", checker=checker),
              artifact("tree", type="directory", source="tree"),
              artifact("a", checker=task_checker), artifact("b"), artifact("c")],
@@ -159,13 +169,13 @@ print('task report')
     def test_status_and_skip_causes(self):
         (self.root / "present").touch()
         self.write(
-            [task("blocked", "out", ["missing", "one", "two"], command=program()),
-             task("producer1", "one", command=program()),
-             task("producer2", "two"), task("independent", "done", command=program()),
-             task("missing_only", "out2", ["missing"], command=program())],
+            [task("blocked", "out", ["missing", "one", "two"], command=self.executable_script()),
+             task("producer1", "one", command=self.executable_script()),
+             task("producer2", "two"), task("independent", "done", command=self.executable_script()),
+             task("missing_only", "out2", ["missing"], command=self.executable_script())],
             [artifact("missing", source="does-not-exist", type="directory"),
-             artifact("unused", source="present", checker=program("raise SystemExit(1)")),
-             artifact("one", checker=program("raise SystemExit(1)")),
+             artifact("unused", source="present", checker=self.executable_script("raise SystemExit(1)")),
+             artifact("one", checker=self.executable_script("raise SystemExit(1)")),
              *[artifact(aid) for aid in ("two", "out", "done", "out2")]],
             [{"from": "producer2", "to": "blocked"}],
         )
@@ -186,9 +196,9 @@ print('task report')
         (self.root / "file").touch()
         for kind, code in (("file", 1), ("directory", 2)):
             with self.subTest(kind=kind):
-                self.write([task("ok", "out", command=program())],
+                self.write([task("ok", "out", command=self.executable_script())],
                            [artifact("out"), artifact("unused", type=kind, source="file",
-                                                     checker=program("raise SystemExit(1)"))])
+                                                     checker=self.executable_script("raise SystemExit(1)"))])
                 self.run_project(code)
                 self.assertEqual(self.result("ok")["status"], "pass")
                 expected = "checker_failed" if code == 1 else "artifact_type_mismatch"
@@ -204,14 +214,28 @@ print('task report')
         self.assertEqual(self.read("checks/out/result.json")["reason"], "copy_failed")
         self.assertEqual(self.result("manual")["reason"], "copy_failed")
 
+    def test_bash_command_appends_context_after_configured_arguments(self):
+        script = self.project.parent / "run script.sh"
+        script.write_text(
+            '#!/usr/bin/env bash\n'
+            'set -euo pipefail\n'
+            '[[ $# == 3 && $1 == "two words" && -z $2 && $3 == "$RUNNER_CONTEXT" ]]\n'
+            'output=$(python3 -c \'import json, sys; print(json.load(sys.stdin)["outputs"]["out"])\' < "$3")\n'
+            'printf "%s\\n" "$1" > "$output"\n',
+            encoding="utf-8",
+        )
+        self.write([task("T", "out", command="""bash "run script.sh" "two words" ''""")],
+                   [artifact("out")])
+        self.run_project(0)
+
     def test_command_and_checker_errors(self):
         cases = [
-            (program("raise SystemExit(3)"), program(), "file", "command_failed", 3, None),
-            ({"exec": "/missing"}, program(), "file", "command_failed", None, None),
-            (program("pass"), program(), "file", "artifact_missing", 0, None),
-            (program(), program(), "directory", "artifact_type_mismatch", 0, None),
-            (program(), program("raise SystemExit(2)"), "file", "checker_error", 0, 2),
-            (program(), {"exec": "/missing"}, "file", "checker_error", 0, None),
+            (self.executable_script("raise SystemExit(3)"), self.executable_script(), "file", "command_failed", 3, None),
+            ("/missing", self.executable_script(), "file", "command_failed", None, None),
+            (self.executable_script("pass"), self.executable_script(), "file", "artifact_missing", 0, None),
+            (self.executable_script(), self.executable_script(), "directory", "artifact_type_mismatch", 0, None),
+            (self.executable_script(), self.executable_script("raise SystemExit(2)"), "file", "checker_error", 0, 2),
+            (self.executable_script(), "/missing", "file", "checker_error", 0, None),
         ]
         tasks, artifacts = [], []
         for i, (command, checker, kind, *_expected) in enumerate(cases):
@@ -234,12 +258,12 @@ print('task report')
                     self.assertFalse((self.directory / f"tasks/T{i}/checker.report.txt").exists())
 
     def test_manual_output_can_use_task_context_for_checker(self):
-        prepare = program(READ_CONTEXT + """
+        prepare = self.executable_script(READ_CONTEXT + """
 output.touch()
 manual = output.parents[1] / 'manual' / 'manual'
 manual.mkdir()
 """)
-        checker = program(READ_CONTEXT + """
+        checker = self.executable_script(READ_CONTEXT + """
 assert context['task_id'] == 'manual'
 assert context['inputs'] == {}
 assert output.is_dir()
@@ -254,7 +278,7 @@ assert output.is_dir()
         self.assertIsNone(self.result("manual")["command_exit_code"])
 
     def test_timeout_preserves_streamed_logs_and_stops_group(self):
-        sleepy = program("""
+        sleepy = """
 import signal, subprocess, sys, time
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
 def stop(*_):
@@ -264,9 +288,9 @@ def stop(*_):
 signal.signal(signal.SIGTERM, stop)
 print('partial output', flush=True)
 time.sleep(30)
-""")
-        self.write([task("command", "a", command=sleepy), task("checker", "b", command=program())],
-                   [artifact("a"), artifact("b", checker=sleepy)])
+"""
+        self.write([task("command", "a", command=self.executable_script(sleepy)), task("checker", "b", command=self.executable_script())],
+                   [artifact("a"), artifact("b", checker=self.executable_script(sleepy))])
         self.run_project(2, "--timeout", "0.5")
         for kind, key in (("command", "command_stdout"), ("checker", "checker_report")):
             result = self.result(kind)
@@ -276,8 +300,8 @@ time.sleep(30)
 
     def test_interrupt_leaves_incremental_summary(self):
         started = self.root / "started"
-        waiting = program(f"from pathlib import Path; import time; Path({str(started)!r}).touch(); time.sleep(30)")
-        self.write([task("first", "a", command=program()), task("waiting", "b", command=waiting)],
+        waiting = self.executable_script(f"from pathlib import Path; import time; Path({str(started)!r}).touch(); time.sleep(30)")
+        self.write([task("first", "a", command=self.executable_script()), task("waiting", "b", command=waiting)],
                    [artifact("a"), artifact("b")])
         with subprocess.Popen(self.cli("run"), cwd=self.root, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True) as proc:
@@ -315,7 +339,7 @@ time.sleep(30)
         self.assertFalse(source.exists())
 
     def test_tty_progress(self):
-        self.write([task("T", "a", name="生成", command=program())], [artifact("a", checker=program("pass"))])
+        self.write([task("T", "a", name="生成", command=self.executable_script())], [artifact("a", checker=self.executable_script("pass"))])
         with patch("sys.stdout", new_callable=io.StringIO):
             with patch("sys.stderr", new_callable=io.StringIO) as stderr:
                 stderr.isatty = lambda: True

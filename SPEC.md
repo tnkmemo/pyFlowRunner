@@ -59,10 +59,7 @@ pyflowrunner run project.json [--runs-dir DIR] [--timeout N]
       "name": "成果物の生成",
       "inputs": ["A001"],
       "outputs": ["A002"],
-      "command": {
-        "exec": "python3",
-        "args": ["/opt/tools/generate.py"]
-      }
+      "command": "./run.sh"
     }
   ],
   "artifacts": [
@@ -71,19 +68,13 @@ pyflowrunner run project.json [--runs-dir DIR] [--timeout N]
       "link": "data/input.csv",
       "type": "file",
       "source": "./data/input.csv",
-      "checker": {
-        "exec": "python3",
-        "args": ["/opt/tools/check_input.py"]
-      }
+      "checker": "./check_input.py"
     },
     {
       "id": "A002",
       "link": "result/output.csv",
       "type": "file",
-      "checker": {
-        "exec": "python3",
-        "args": ["/opt/tools/check_output.py"]
-      }
+      "checker": "./check_output.py"
     }
   ],
   "dependencies": []
@@ -96,10 +87,9 @@ pyflowrunner run project.json [--runs-dir DIR] [--timeout N]
 | Task | `id`, `inputs`, `outputs` | `name`（省略可）、`command`（なし） |
 | Artifact | `id`, `link` | `type`（`"file"`）、`source`（なし）、`checker`（なし） |
 | Dependency | `from`, `to` | その他は無視 |
-| Command / Checker | `exec` | `args`（`[]`） |
 
-- `tasks`, `artifacts`, `dependencies`, `inputs`, `outputs`, `args` はJSON配列。`tasks` は少なくとも1件を要求する。`artifacts` はTaskの出力参照要件から、正常な設定では少なくとも1件必要になる。
-- `project_name`, `name`, `link`, `source`, `exec`, `args` の各要素は文字列。`exec` は非空文字列。`link` は保存先名を導ける非空文字列。`source` を指定する場合は非空文字列。
+- `tasks`, `artifacts`, `dependencies`, `inputs`, `outputs` はJSON配列。`tasks` は少なくとも1件を要求する。`artifacts` はTaskの出力参照要件から、正常な設定では少なくとも1件必要になる。
+- `project_name`, `name`, `link`, `source` は文字列。`link` は保存先名を導ける非空文字列。`source` を指定する場合は非空文字列。
 - Task/Artifact IDはそれぞれ `^[A-Za-z0-9_-]+$` に合致する非空文字列。大文字小文字を区別し、各種別内で一意。Task IDとArtifact IDが同じ文字列であることは許可する。
 - `inputs` は0個以上、**`outputs` はちょうど1個** のArtifact IDを指定する。
 - 同一Taskの`inputs`内で同じArtifact IDを重複指定してはならない。また同一Taskの入力IDと出力IDを一致させてはならない。
@@ -107,7 +97,7 @@ pyflowrunner run project.json [--runs-dir DIR] [--timeout N]
 - 一つのArtifactを`outputs`で生成するTaskは高々1つ。複数のTaskが同じArtifactを出力する設定はエラー。
 - `type` は `"file"` または `"directory"` のみ。
 - `dependencies` の要素は `{ "from": "先行Task ID", "to": "後続Task ID" }`。両IDは存在するTaskを参照する。
-- `command` と `checker` は省略可能なJSONオブジェクト。指定時は `exec` 必須、`args` は文字列配列で省略時 `[]`。コマンド全文の文字列形式は非対応。
+- `command` と `checker` は省略可能な非空文字列。 `command` は実行ファイルのパスまたは引数付きコマンドを指定し、`checker` は実行ファイルのパスを指定する。
 - Runner未対応の追加属性は **警告なしで無視** する（例：Taskの `status`, `group`, `resources`, `x`, `y`、Artifactの `name`）。既知属性の型不正や必須属性欠落はエラー。
 - JSONのTask `status` はRunnerの実行結果 `status` には影響しない。
 
@@ -216,16 +206,13 @@ source付きArtifactのCheckerは、そのArtifactを出力として持つComman
 
 ### 7.1 JSONとプロセス
 
-```json
-{ "exec": "python3", "args": ["/opt/tools/tool.py", "--mode", "fast"] }
-```
-
-- Python `subprocess` の引数配列として起動する。**`shell=False`**。`exec` はPATH検索できるコマンド名、または実行ファイルへのパス。自動的なシェル展開・引数分割はしない。
+- Commandは `"command": "./run.sh"` または `"command": "bash run.sh --label 'two words'"` のように指定できる。文字列全体が既存のファイルを指す場合はそのパスを使い、それ以外は引用符を扱う `shlex.split` で実行ファイルと引数に分ける。区切り記号や変数展開はシェルで評価されない。
+- Commandの実行ファイルとCheckerの相対パスはプロジェクトJSONのあるディレクトリを基準とする。Commandの実行ファイル名に `/` がなくプロジェクト内に同名ファイルがない場合は `PATH` から探す。`bash run.sh ...` 形式では `run.sh` もプロジェクトJSONのあるディレクトリを基準に解決する。他の引数は解析した値のまま渡す。直接起動するスクリプトには実行権限とshebangを設定する。
+- RunnerはCommandの引数列の末尾に `context.json` の絶対パスを追加する。Checkerには同じパスを唯一の位置引数として渡す。どちらもPython `subprocess` に引数配列を渡し、`shell=False` を指定する。
 - 起動元の環境変数を継承し、`RUNNER_CONTEXT` のみRunnerから絶対パスで設定／上書きする。
 - `stdin` は `DEVNULL`。プロセスに対話入力を要求しない。
 - stdoutとstderrは、プロセス実行中に**直接ファイルへ書き込む**。Runnerがメモリに蓄積したり、ターミナルへリアルタイム転送したりしない。
 - stdout／stderrのログは該当処理ごとに `wb` で開く。PoCではTaskの再試行を行わないため、試行別ログは持たない。
-- Command/Checkerの相対引数は書き換えない。子プロセスが実行するcwd基準のまま解決される。`exec` に相対実行ファイルパスを指定する場合も同様に各子プロセスcwdを基準とする。
 - 追加のスクリプト、設定ファイル、入力ArtifactはTaskディレクトリへ自動コピーしない。外部CLIが必要とするものは実行可能なPATHや絶対パス等で明示する。
 
 ### 7.2 子プロセスのcwd
@@ -236,7 +223,7 @@ source付きArtifactのCheckerは、そのArtifactを出力として持つComman
 | Task出力ArtifactのChecker | `<run-dir>/tasks/<task-id>/` |
 | source付きArtifactの事前Checker | `<run-dir>/checks/<artifact-id>/` |
 
-### 7.3 RUNNER_CONTEXT
+### 7.3 context.json
 
 **Task用** `tasks/<task-id>/context.json` の最小構造：
 
@@ -418,7 +405,7 @@ runs/
 検証対象：
 
 1. JSON構文、ルート型、配列／オブジェクト／文字列の型。
-2. 必須フィールド、`exec` の非空性、`args` の文字列配列、`type` の許容値、`link` のbasenameの安全性。
+2. 必須フィールド、`command` と `checker` の非空文字列、`type` の許容値、`link` のbasenameの安全性。
 3. Task/Artifact IDの形式と種別内の重複。
 4. `inputs`／`outputs` の数と参照先の存在、同一Task内での重複入力、入力／出力の同一ID。
 5. Artifactに対する複数の生成元Taskの有無と `source` 条件。
@@ -460,7 +447,7 @@ Validation failed: 2 errors
 6. Command成功とCheckerなしpass、Checker 0/1/2以上、Command非0、Command成功後の成果物欠損、Task出力の型不一致、Checker起動失敗。
 7. CommandなしTask：source付き出力の検証結果再利用、sourceなし出力欠損によるfail。
 8. 依存Task／入力Artifactの不合格によるskipped、両方問題がある場合のreason優先順位、blocked_by配列の全原因記録、独立Taskの継続。
-9. Task用・外部Checker用のcontext.json内容、絶対Artifactパス、`RUNNER_CONTEXT`、子プロセスcwd、stdin空、親環境継承。
+9. Task用・外部Checker用のcontext.json内容、絶対Artifactパス、CommandとCheckerに渡すcontext.jsonの位置引数、`RUNNER_CONTEXT`、子プロセスcwd、stdin空、親環境継承。
 10. Command・Checkerのタイムアウト、実行途中のログ保存、終了コード優先順位0/1/2、Ctrl+C後の途中状態の許容。
 11. run-id衝突回避、各runの分離、summary更新、result.json生成、JSONのアトミック置換、TTYと非TTYの進捗出力。
 
@@ -468,8 +455,8 @@ Validation failed: 2 errors
 
 - **既存のpyTaskFlow JSONそのままでは実行できない場合がある**。特にsourceのない入力専用Artifactは静的検証エラーとなる。
 - sourceなし・CommandなしTaskは設定上許可されるが、新規runの空の保存先では通常 `artifact_missing` でfailする。人手で事前に作成した成果物を検証する用途には `source` を設定する。
-- `link` は論理的な名称・末尾要素取得にのみ用い、そこへCommandの出力を直接作るわけではない。実際の保存先は `RUNNER_CONTEXT` を通じてCLIが取得する。
-- 起動cwd基準の `source` と子プロセスcwd基準の相対引数は異なる。CLIスクリプト等は絶対パス指定が安全。
+- `link` は論理的な名称・末尾要素取得にのみ用い、そこへCommandの出力を直接作るわけではない。実際の保存先は位置引数で指定されたJSONの `outputs` から取得する。
+- `source` の相対パスは起動cwd基準とし、`command` と `checker` の相対パスはプロジェクトJSONのあるディレクトリ基準とする。
 - Checkerの合格はその検証時点の状態に対するもの。入力の変更防止や再検証は行わない。
 - 将来の生成AI修正ループ（Command → Artifact → Checker → feedback → 再実行）は別フェーズ。PoCでは各TaskのCommandおよびCheckerの実行は1回だけ。
 - 将来の候補：複数出力、出力0個Task、構造化Checker結果、入力スナップショット／不変性、再試行、GUI連携、並列処理。

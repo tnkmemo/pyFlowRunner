@@ -195,7 +195,8 @@ class Runner:
         }), encoding="utf-8")
         return path
 
-    def invoke(self, argv, context, result, kind):
+    def invoke(self, arguments, context, result, kind):
+        argv = [*arguments, str(context)]
         directory = context.parent
         output_key = "command_stdout" if kind == "command" else "checker_report"
         error_key = f"{kind}_stderr"
@@ -226,8 +227,8 @@ class Runner:
         error_path.unlink()
         return None, False
 
-    def command(self, argv, context, result):
-        code, timed_out = self.invoke(argv, context, result, "command")
+    def command(self, arguments, context, result):
+        code, timed_out = self.invoke(arguments, context, result, "command")
         result["command_exit_code"] = code
         if timed_out:
             result.update(status="error", reason="command_timeout")
@@ -237,8 +238,8 @@ class Runner:
             return True
         return False
 
-    def checker(self, argv, context, result):
-        code, timed_out = self.invoke(argv, context, result, "checker")
+    def checker(self, executable, context, result):
+        code, timed_out = self.invoke([str(executable)], context, result, "checker")
         result["checker_exit_code"] = code
         if timed_out:
             status, reason = "error", "checker_timeout"
