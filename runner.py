@@ -2,6 +2,7 @@
 import argparse
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -20,6 +21,12 @@ class StepResult:
     errors: Optional[int] = None
     warnings: Optional[int] = None
     detail: str = ""
+
+
+@dataclass
+class ActiveStep:
+    index: int
+    started_at: float
 
 
 def run_step(step, scripts, logdir):
@@ -63,14 +70,61 @@ def count_text(count):
     return "-" if count is None else str(count)
 
 
+def step_line(steps, index, result):
+    return (
+        f"[{index + 1}/{len(steps)}] {steps[index]:<10} "
+        f"{result.status:<4} "
+        f"E={count_text(result.errors):<3} W={count_text(result.warnings):<3} "
+        f"({int(result.elapsed)}s)"
+    )
+
+
+class StepProgress:
+    def __init__(self, steps, results):
+        self.steps = steps
+        self.results = results
+        self.first = 0
+        self.live_lines = []
+
+    def refresh(self, active, started_count):
+        running = {item.index: item.started_at for item in active.values()}
+        finished = []
+        # Keep rows in selection order even when later steps finish first.
+        while self.first < started_count and self.first not in running:
+            result = self.results[self.first]
+            finished.append(step_line(self.steps, self.first, result))
+            if result.detail:
+                finished.append(f"  {result.detail}")
+            self.first += 1
+
+        now = time.perf_counter()
+        columns, rows = shutil.get_terminal_size()
+        live_lines = []
+        # Leave room for the cursor below the redrawable rows.
+        for index in range(self.first, min(started_count, self.first + rows - 1)):
+            result = self.results[index]
+            if index in running:
+                result = StepResult("RUN", now - running[index])
+            live_lines.append(step_line(self.steps, index, result)[: columns - 1])
+
+        if not finished and live_lines == self.live_lines:
+            return
+
+        if self.live_lines:
+            sys.stdout.write(f"\r\x1b[{len(self.live_lines)}A\x1b[J")
+        for line in finished + live_lines:
+            sys.stdout.write(f"{line}\n")
+        sys.stdout.flush()
+        self.live_lines = live_lines
+
+
 def run_steps(steps, commands, logdir, jobs):
     results = [StepResult("SKIP") for _ in steps]
     active = {}
     completed = Queue()
     next_index = 0
     failed = False
-    interactive = sys.stdout.isatty()
-    progress_visible = False
+    progress = StepProgress(steps, results) if sys.stdout.isatty() else None
 
     with ThreadPoolExecutor(max_workers=jobs) as executor:
         while active or (next_index < len(steps) and not failed):
@@ -83,38 +137,34 @@ def run_steps(steps, commands, logdir, jobs):
             if future is None and not failed and next_index < len(steps):
                 step = steps[next_index]
                 # Repeated --step entries share a working directory and log.
-                if len(active) < jobs and all(steps[i] != step for i in active.values()):
+                if len(active) < jobs and all(
+                    steps[item.index] != step for item in active.values()
+                ):
+                    started_at = time.perf_counter()
                     future = executor.submit(run_step, step, commands[step], logdir)
-                    active[future] = next_index
+                    active[future] = ActiveStep(next_index, started_at)
                     future.add_done_callback(completed.put)
                     next_index += 1
                     continue
+            if progress:
+                progress.refresh(active, next_index)
+
             if future is None:
                 try:
-                    future = completed.get(timeout=0.1 if interactive else None)
+                    future = completed.get(timeout=0.1 if progress else None)
                 except Empty:
-                    running_steps = ", ".join(steps[i] for i in active.values())
-                    print(f"\r\x1b[KRunning: {running_steps}", end="", flush=True)
-                    progress_visible = True
                     continue
 
-            if progress_visible:
-                print("\r\x1b[K", end="", flush=True)
-                progress_visible = False
-
-            index = active.pop(future)
+            index = active.pop(future).index
             result = future.result()
             results[index] = result
             failed = failed or result.status != "PASS"
-            print(
-                f"[{index + 1}/{len(steps)}] {steps[index]:<10} "
-                f"{result.status:<4} "
-                f"E={count_text(result.errors):<3} W={count_text(result.warnings):<3} "
-                f"({int(result.elapsed)}s)",
-                flush=True,
-            )
-            if result.detail:
-                print(f"  {result.detail}", flush=True)
+            if progress:
+                progress.refresh(active, next_index)
+            else:
+                print(step_line(steps, index, result), flush=True)
+                if result.detail:
+                    print(f"  {result.detail}", flush=True)
 
     return results, failed
 

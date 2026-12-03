@@ -1,5 +1,5 @@
 #!/bin/bash
 
-sleep 2
+sleep 7
 
 echo "compile done" > compile.log
