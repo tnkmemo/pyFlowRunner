@@ -5,51 +5,118 @@ import shlex
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
+from queue import Empty, Queue
 from string import Template
+from typing import Optional
 
 
-def run_with_progress(command, show_progress, **options):
+@dataclass
+class StepResult:
+    status: str
+    elapsed: float = 0
+    errors: Optional[int] = None
+    warnings: Optional[int] = None
+    detail: str = ""
+
+
+def run_step(step, scripts, logdir):
     start = time.perf_counter()
-    show_progress()
+    workdir = logdir / step
+    run_log = workdir / f"runner.{step}.log"
 
-    with subprocess.Popen(command, **options) as process:
-        while True:
-            try:
-                stdout, _ = process.communicate(timeout=0.1)
-                break
-            except subprocess.TimeoutExpired:
-                show_progress()
+    try:
+        workdir.mkdir(exist_ok=True)
+        with run_log.open("w") as log:
+            run = subprocess.run(
+                scripts["run"], cwd=workdir, stdout=log, stderr=subprocess.STDOUT
+            )
+    except OSError as exc:
+        return StepResult("FAIL-RUN", time.perf_counter() - start, detail=str(exc))
 
-    return process.returncode, stdout, time.perf_counter() - start
-
-
-def run_script(command, logfile, show_progress, *, cwd):
-    with open(logfile, "w") as f:
-        rc, _, elapsed = run_with_progress(
-            command, show_progress, cwd=cwd, stdout=f, stderr=subprocess.STDOUT
+    if run.returncode != 0:
+        return StepResult(
+            "FAIL-RUN",
+            time.perf_counter() - start,
+            detail=f"run exited with {run.returncode}, log: {run_log}",
         )
-    return rc, elapsed
+
+    try:
+        checker = subprocess.run(
+            scripts["checker"], cwd=workdir, capture_output=True, text=True
+        )
+        data = json.loads(checker.stdout)
+        errors = data["errors"]
+        warnings = data["warnings"]
+        if type(errors) is not int or type(warnings) is not int:
+            raise ValueError("errors and warnings must be integers")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return StepResult("FAIL", time.perf_counter() - start, detail=f"checker: {exc}")
+
+    status = "PASS" if checker.returncode == 0 else "FAIL"
+    return StepResult(status, time.perf_counter() - start, errors, warnings)
 
 
-def run_checker(command, show_progress, *, cwd):
-    rc, stdout, elapsed = run_with_progress(
-        command,
-        show_progress,
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+def count_text(count):
+    return "-" if count is None else str(count)
 
-    data = json.loads(stdout)
 
-    return (
-        rc,
-        data["errors"],
-        data["warnings"],
-        elapsed,
-    )
+def run_steps(steps, commands, logdir, jobs):
+    results = [StepResult("SKIP") for _ in steps]
+    active = {}
+    completed = Queue()
+    next_index = 0
+    failed = False
+    interactive = sys.stdout.isatty()
+    progress_visible = False
+
+    with ThreadPoolExecutor(max_workers=jobs) as executor:
+        while active or (next_index < len(steps) and not failed):
+            # Consume completions before using any newly available slots.
+            try:
+                future = completed.get_nowait()
+            except Empty:
+                future = None
+
+            if future is None and not failed and next_index < len(steps):
+                step = steps[next_index]
+                # Repeated --step entries share a working directory and log.
+                if len(active) < jobs and all(steps[i] != step for i in active.values()):
+                    future = executor.submit(run_step, step, commands[step], logdir)
+                    active[future] = next_index
+                    future.add_done_callback(completed.put)
+                    next_index += 1
+                    continue
+            if future is None:
+                try:
+                    future = completed.get(timeout=0.1 if interactive else None)
+                except Empty:
+                    running_steps = ", ".join(steps[i] for i in active.values())
+                    print(f"\r\x1b[KRunning: {running_steps}", end="", flush=True)
+                    progress_visible = True
+                    continue
+
+            if progress_visible:
+                print("\r\x1b[K", end="", flush=True)
+                progress_visible = False
+
+            index = active.pop(future)
+            result = future.result()
+            results[index] = result
+            failed = failed or result.status != "PASS"
+            print(
+                f"[{index + 1}/{len(steps)}] {steps[index]:<10} "
+                f"{result.status:<4} "
+                f"E={count_text(result.errors):<3} W={count_text(result.warnings):<3} "
+                f"({int(result.elapsed)}s)",
+                flush=True,
+            )
+            if result.detail:
+                print(f"  {result.detail}", flush=True)
+
+    return results, failed
 
 
 def main():
@@ -61,7 +128,14 @@ def main():
         help="Comma-separated step names (default: YAML file order)",
     )
 
+    parser.add_argument(
+        "-N", "--jobs", type=int, default=1, metavar="N",
+        help="Maximum number of concurrent steps (default: 1)",
+    )
+
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("-N/--jobs must be a positive integer")
 
     try:
         import yaml
@@ -132,85 +206,11 @@ def main():
     except OSError as exc:
         parser.error(f"cannot create output directory {logdir}: {exc}")
 
-    summary = []
-
-    total_err = 0
-    total_warn = 0
-
     total_start = time.perf_counter()
-    interactive = sys.stdout.isatty()
-
-    for idx, step in enumerate(steps, start=1):
-        step_start = time.perf_counter()
-        prefix = f"[{idx}/{len(steps)}] {step}"
-
-        def show_progress():
-            if interactive:
-                elapsed_seconds = int(time.perf_counter() - step_start)
-                print(
-                    f"\r{prefix} running ({elapsed_seconds}s)",
-                    end="",
-                    flush=True,
-                )
-
-        scripts = commands[step]
-        workdir = logdir / step
-        try:
-            workdir.mkdir(exist_ok=True)
-        except OSError as exc:
-            parser.error(f"cannot create working directory {workdir}: {exc}")
-        run_log = workdir / f"runner.{step}.log"
-
-        try:
-            run_rc, run_time = run_script(
-                scripts["run"], run_log, show_progress, cwd=workdir
-            )
-            if run_rc == 0:
-                rc, err, warn, chk_time = run_checker(
-                    scripts["checker"], show_progress, cwd=workdir
-                )
-        finally:
-            if interactive:
-                print("\r\x1b[K", end="", flush=True)
-
-        if run_rc != 0:
-            print(
-                f"[{idx}/{len(steps)}] "
-                f"{step:<10} FAIL-RUN ({int(run_time)}s)"
-            )
-            print(f"log: {run_log}")
-            sys.exit(1)
-
-        elapsed = run_time + chk_time
-
-        total_err += err
-        total_warn += warn
-
-        status = "PASS" if rc == 0 else "FAIL"
-
-        summary.append(
-            (
-                step,
-                status,
-                err,
-                warn,
-                elapsed,
-            )
-        )
-
-        print(
-            f"[{idx}/{len(steps)}] "
-            f"{step:<10} "
-            f"{status:<4} "
-            f"E={err:<3} "
-            f"W={warn:<3} "
-            f"({int(elapsed)}s)"
-        )
-
-        if rc != 0:
-            break
-
+    results, failed = run_steps(steps, commands, logdir, args.jobs)
     total_time = time.perf_counter() - total_start
+    total_err = sum(result.errors or 0 for result in results)
+    total_warn = sum(result.warnings or 0 for result in results)
 
     print()
     print("-" * 60)
@@ -223,13 +223,14 @@ def main():
     )
     print("-" * 60)
 
-    for step, status, err, warn, elapsed in summary:
+    for step, result in zip(steps, results):
+        elapsed = "-" if result.status == "SKIP" else f"{int(result.elapsed)}s"
         print(
             f"{step:10} "
-            f"{status:6} "
-            f"{err:5} "
-            f"{warn:5} "
-            f"{int(elapsed)}s"
+            f"{result.status:6} "
+            f"{count_text(result.errors):5} "
+            f"{count_text(result.warnings):5} "
+            f"{elapsed}"
         )
 
     print("-" * 60)
@@ -241,7 +242,8 @@ def main():
         f"{total_warn:5} "
         f"{int(total_time)}s"
     )
+    return int(failed)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
