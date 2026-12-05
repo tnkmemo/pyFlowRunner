@@ -1,14 +1,16 @@
 #!/usr/bin/env python
 import argparse
 import json
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from queue import Empty, Queue
 from string import Template
 from typing import Optional
@@ -29,17 +31,164 @@ class ActiveStep:
     started_at: float
 
 
+SSH_OPTIONS = (
+    "-o", "BatchMode=yes",
+    "-o", "StrictHostKeyChecking=yes",
+    "-o", "ConnectTimeout=10",
+)
+
+
+@dataclass
+class SSHStep:
+    host: str
+    workdir: str
+    source_dir: Path
+    inputs: list
+    artifacts: list
+    remote_dir: Optional[PurePosixPath] = None
+
+    def ssh(self, command):
+        return ["ssh", "-T", *SSH_OPTIONS, "--", self.host, command]
+
+    def scp(self, source, destination):
+        return ["scp", "-s", "-r", *SSH_OPTIONS, "--", source, destination]
+
+    def remote_path(self, path):
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"{host}:{path}"
+
+    def prepare(self, log):
+        command = (
+            f"cd {shlex.quote(self.workdir)} && mktemp -d ./pyflowrunner.XXXXXXXXXX"
+        )
+        result = subprocess.run(
+            self.ssh(command), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=log, text=True, check=True,
+        )
+        name = result.stdout.strip()
+        if not re.fullmatch(r"\./pyflowrunner\.[A-Za-z0-9]{10}", name):
+            raise ValueError("unexpected output from remote mktemp")
+        self.remote_dir = PurePosixPath(self.workdir) / name
+        print(f"SSH {self.host}: {self.remote_dir}", file=log, flush=True)
+
+    def upload(self, log):
+        for path in self.inputs:
+            source = self.source_dir / path
+            if not (source.is_file() or source.is_dir()):
+                raise ValueError(f"input {source} does not exist or is not a regular file or directory")
+
+        for path in self.inputs:
+            parent = self.remote_dir / path.parent
+            subprocess.run(
+                self.ssh(f"mkdir -p {shlex.quote(str(parent))}"),
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                check=True,
+            )
+            subprocess.run(
+                self.scp(str(self.source_dir / path), self.remote_path(parent)),
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                check=True,
+            )
+
+    def shell_command(self, argv):
+        return self.ssh(
+            f"cd {shlex.quote(str(self.remote_dir))} && exec {shlex.join(argv)}"
+        )
+
+    def fetch(self, workdir, log):
+        if not self.artifacts:
+            return []
+
+        failures = []
+        destination = workdir / "artifacts"
+        with tempfile.TemporaryDirectory(prefix=".artifacts-", dir=workdir) as temp:
+            staging = Path(temp) / "new"
+            staging.mkdir()
+            for index, path in enumerate(sorted(self.artifacts, key=lambda path: len(path.parts))):
+                target = staging / path
+                if target.exists():
+                    continue
+                # scp interprets remote source paths as globs in SFTP mode.
+                source = re.sub(r"([\\*?\[\]])", r"\\\1", str(self.remote_dir / path))
+                item_dir = Path(temp) / str(index)
+                item_dir.mkdir()
+                try:
+                    subprocess.run(
+                        self.scp(self.remote_path(source), str(item_dir)),
+                        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                        check=True,
+                    )
+                except (OSError, subprocess.CalledProcessError):
+                    failures.append(str(path))
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(item_dir / path.name), target)
+
+            backup = Path(temp) / "previous"
+            if destination.exists() or destination.is_symlink():
+                destination.rename(backup)
+            try:
+                staging.rename(destination)
+            except OSError:
+                if backup.exists() or backup.is_symlink():
+                    backup.rename(destination)
+                raise
+        return failures
+
+
 def run_step(step, scripts, logdir):
     start = time.perf_counter()
     workdir = logdir / step
     run_log = workdir / f"runner.{step}.log"
+    remote = scripts.get("ssh")
+    if remote:
+        try:
+            workdir.mkdir(exist_ok=True)
+            with run_log.open("w") as log:
+                try:
+                    remote.prepare(log)
+                except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+                    print(f"SSH setup: {exc}", file=log)
+                    return StepResult("FAIL-RUN", time.perf_counter() - start,
+                                      detail=f"SSH setup failed, log: {run_log}")
+                try:
+                    remote.upload(log)
+                except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+                    print(f"Input transfer: {exc}", file=log)
+                    return StepResult("FAIL-STAGE", time.perf_counter() - start,
+                                      detail=f"input transfer failed, log: {run_log}")
+                result = execute_step(
+                    {key: remote.shell_command(scripts[key]) for key in ("run", "checker")},
+                    workdir, run_log, log, start, remote=True,
+                )
+                try:
+                    failures = remote.fetch(workdir, log)
+                    detail = f"artifact transfer failed: {', '.join(failures)}" if failures else ""
+                except OSError as exc:
+                    detail = f"artifact collection failed: {exc}"
+                if detail:
+                    if result.status == "PASS":
+                        result.status = "FAIL-FETCH"
+                    result.detail = f"{result.detail}; {detail}" if result.detail else detail
+                result.elapsed = time.perf_counter() - start
+                return result
+        except OSError as exc:
+            return StepResult("FAIL-RUN", time.perf_counter() - start, detail=str(exc))
 
     try:
         workdir.mkdir(exist_ok=True)
         with run_log.open("w") as log:
-            run = subprocess.run(
-                scripts["run"], cwd=workdir, stdout=log, stderr=subprocess.STDOUT
-            )
+            return execute_step(scripts, workdir, run_log, log, start)
+    except OSError as exc:
+        return StepResult("FAIL-RUN", time.perf_counter() - start, detail=str(exc))
+
+
+def execute_step(scripts, workdir, run_log, log, start, remote=False):
+    stdin = subprocess.DEVNULL if remote else None
+    try:
+        run = subprocess.run(
+            scripts["run"], cwd=workdir, stdin=stdin, stdout=log, stderr=subprocess.STDOUT
+        )
     except OSError as exc:
         return StepResult("FAIL-RUN", time.perf_counter() - start, detail=str(exc))
 
@@ -52,8 +201,10 @@ def run_step(step, scripts, logdir):
 
     try:
         checker = subprocess.run(
-            scripts["checker"], cwd=workdir, capture_output=True, text=True
+            scripts["checker"], cwd=workdir, stdin=stdin, capture_output=True, text=True
         )
+        if remote and checker.stderr:
+            print(checker.stderr, file=log, end="", flush=True)
         data = json.loads(checker.stdout)
         errors = data["errors"]
         warnings = data["warnings"]
@@ -169,6 +320,44 @@ def run_steps(steps, commands, logdir, jobs):
     return results, failed
 
 
+def transfer_paths(scripts, key, step, parser):
+    paths = scripts.get(key, [])
+    if not isinstance(paths, list):
+        parser.error(f"{step}.{key} must be a list of relative paths")
+    result = []
+    for value in paths:
+        if not isinstance(value, str) or not value.strip() or "\x00" in value:
+            parser.error(f"{step}.{key} contains an invalid path: {value!r}")
+        path = PurePosixPath(value)
+        if path.is_absolute() or not path.parts or ".." in path.parts:
+            parser.error(f"{step}.{key} contains an invalid relative path: {value!r}")
+        if path not in result:
+            result.append(path)
+    return result
+
+
+def load_ssh_step(scripts, step, source_dir, parser):
+    settings = scripts["ssh"]
+    context = f"{step}.ssh"
+    if not isinstance(settings, dict):
+        parser.error(f"{context} must be a mapping with host and workdir")
+    if settings.keys() - {"host", "workdir"}:
+        parser.error(f"{context} accepts only host and workdir")
+
+    host = settings.get("host")
+    workdir = settings.get("workdir")
+    if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9_:][A-Za-z0-9_.:%-]*", host):
+        parser.error(f"{context}.host must be a hostname or OpenSSH host alias")
+    if not isinstance(workdir, str) or not workdir.startswith("/") or "\x00" in workdir:
+        parser.error(f"{context}.workdir must be an absolute remote directory")
+
+    return SSHStep(
+        host, workdir, source_dir,
+        transfer_paths(scripts, "inputs", step, parser),
+        transfer_paths(scripts, "artifacts", step, parser),
+    )
+
+
 def main():
 
     parser = argparse.ArgumentParser()
@@ -228,6 +417,8 @@ def main():
     )
     commands = {}
     for step in steps:
+        if step in commands:
+            continue
         if step not in step_configs:
             parser.error(f"unknown step {step!r} in {config}")
         scripts = step_configs[step]
@@ -238,6 +429,11 @@ def main():
             parser.error(f"step {step!r} in {config} requires run and checker commands")
 
         commands[step] = {}
+        if "ssh" in scripts:
+            commands[step]["ssh"] = load_ssh_step(scripts, step, config.parent, parser)
+        elif "inputs" in scripts or "artifacts" in scripts:
+            parser.error(f"{step}.inputs and {step}.artifacts require ssh")
+
         for key in ("run", "checker"):
             try:
                 script, *arguments = shlex.split(scripts[key])
@@ -248,7 +444,11 @@ def main():
                 parser.error(f"unknown cfg variable {exc.args[0]!r} in {step}.{key}")
             except ValueError as exc:
                 parser.error(f"invalid command in {step}.{key}: {exc}")
-            commands[step][key] = ["bash", str(config.parent / script), *arguments]
+            if "ssh" in commands[step]:
+                remote_script = script if script.startswith("/") else f"./{script}"
+                commands[step][key] = ["bash", "--", remote_script, *arguments]
+            else:
+                commands[step][key] = ["bash", str(config.parent / script), *arguments]
 
     logdir = config.parent / output
     try:
@@ -266,7 +466,7 @@ def main():
     print("-" * 60)
     print(
         f"{'STEP':10} "
-        f"{'RESULT':6} "
+        f"{'RESULT':10} "
         f"{'ERR':5} "
         f"{'WARN':5} "
         f"{'TIME'}"
@@ -277,7 +477,7 @@ def main():
         elapsed = "-" if result.status == "SKIP" else f"{int(result.elapsed)}s"
         print(
             f"{step:10} "
-            f"{result.status:6} "
+            f"{result.status:10} "
             f"{count_text(result.errors):5} "
             f"{count_text(result.warnings):5} "
             f"{elapsed}"
@@ -287,7 +487,7 @@ def main():
 
     print(
         f"TOTAL      "
-        f"{'':6} "
+        f"{'':10} "
         f"{total_err:5} "
         f"{total_warn:5} "
         f"{int(total_time)}s"

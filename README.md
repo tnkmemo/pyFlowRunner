@@ -1,0 +1,112 @@
+# pyFlowRunner
+
+YAML で定義したステップを、ローカルまたは SSH 接続先で実行するツールです。各ステップは `run` で処理を実行し、成功したら `checker` で結果を判定します。実行結果、エラー数、警告数、所要時間を最後に表示します。
+
+## セットアップ
+
+Python 3.8 以上と PyYAML が必要です。ローカル実行には Bash を使います。
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+## ローカルで実行する
+
+リポジトリに同梱の [steps.yaml](steps.yaml) で、`compile` ステップを実行できます。
+
+```sh
+python runner.py steps.yaml --step compile
+```
+
+- `--step` には `compile,lint` のようにステップ名をカンマ区切りで指定できます。省略時は YAML の定義順で選択します。
+- `-N 2` または `--jobs 2` で、ローカルと SSH を合わせて最大 2 ステップを並列実行します。既定値は 1 です。同じ名前のステップを複数回選択した場合、そのステップは直列に実行します。
+- ステップの失敗を検知すると、実行中のステップは完了まで処理し、未着手のステップは `SKIP` にします。同梱の `lint` は失敗時の出力を確認するためのサンプルです。
+
+### ステップ設定
+
+```yaml
+output: output
+cfg:
+  design: sample
+  sdc: sample.sdc
+command:
+  compile:
+    run: examples/compile/run.sh $design $sdc
+    checker: examples/compile/checker.sh
+```
+
+| 項目 | 内容 |
+| --- | --- |
+| `output` | ローカルの出力先。相対パスは YAML ファイルのあるディレクトリが基準です。絶対パスも指定できます。 |
+| `cfg` | 任意の変数定義。文字列、数値、真偽値を指定できます。 |
+| `command` | ステップ名と設定の対応表。各ステップに `run` と `checker` が必要です。 |
+| `run` / `checker` | Bash で実行するスクリプトのパスと引数。空白を含む引数は引用符で囲めます。引数内の `$name` や `${name}` は `cfg` の値に展開されます。 |
+
+ローカルでは、スクリプトの相対パスは YAML ファイルのあるディレクトリを基準に解決します。スクリプトの作業ディレクトリは `<output>/<step>/` です。`run` の標準出力と標準エラーは `<output>/<step>/runner.<step>.log` に保存します。
+
+## SSH で実行する
+
+ローカルには OpenSSH の `ssh` と `scp` が必要です。ファイル転送には `scp -s` を使うため、接続先で SFTP が利用できる必要があります。接続先には Bash、`mktemp`、`mkdir` が必要です。
+
+下の内容をリポジトリ直下の `steps-ssh.yaml` に保存すると、同梱のスクリプトを接続先へ転送して実行できます。
+
+```yaml
+output: output
+cfg:
+  design: sample
+  sdc: sample.sdc
+command:
+  compile:
+    ssh:
+      host: build
+      workdir: /srv/build/my-project
+    inputs:
+      - examples/compile/
+    run: examples/compile/run.sh $design $sdc
+    checker: examples/compile/checker.sh
+    artifacts:
+      - compile.log
+```
+
+```sh
+python runner.py steps-ssh.yaml --step compile
+```
+
+- `ssh.host` と `ssh.workdir` は必須です。`host` にはホスト名や `~/.ssh/config` の接続先エイリアスを指定します。`workdir` には、接続ユーザーが書き込める既存ディレクトリの絶対パスを指定します。
+- 接続ユーザー、ポート、使用する鍵は OpenSSH の設定に従います。実行前に `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes build true` が成功するように、公開鍵認証とホスト鍵の登録を済ませてください。接続タイムアウトは 10 秒です。
+- 旧形式の `ssh: build` を使っている場合は、接続先と作業ディレクトリを上の例のようにステップ内へ移してください。
+
+### 入力と成果物
+
+各ステップの実行時に、接続先の `workdir` 配下へ `pyflowrunner.XXXXXXXXXX` 形式の作業ディレクトリを作ります。`run` と `checker` はこのディレクトリを共有します。実際のパスはローカルの実行ログに記録され、リモート作業ディレクトリは実行後も残ります。
+
+| 項目 | 内容 |
+| --- | --- |
+| `inputs` | 実行前に送るファイルやディレクトリ。YAML ファイルのあるディレクトリを基準とし、相対パスを保ってリモート作業ディレクトリに配置します。 |
+| `run` / `checker` | 相対パスはリモート作業ディレクトリを基準とします。絶対パスを指定すると、サーバー上に事前配置したスクリプトを実行できます。 |
+| `artifacts` | 実行後に回収するファイルやディレクトリ。リモート作業ディレクトリを基準とし、相対パスを保ってローカルの `<output>/<step>/artifacts/` に保存します。 |
+
+`inputs` と `artifacts` は SSH ステップでのみ使える任意のリストです。ファイル名やディレクトリ名を個別に指定します。絶対パスと `..` を含むパスは設定エラーになります。
+
+`run` や `checker` が失敗した場合も成果物の回収を試みます。回収処理が完了すると、前回の成果物ディレクトリを今回回収できた内容で置き換えます。上の例では、実行ログが `output/compile/runner.compile.log` に、成果物が `output/compile/artifacts/compile.log` に保存されます。
+
+## 結果の判定
+
+`checker` は標準出力に JSON を出力します。`errors` と `warnings` は整数で、合否は `checker` の終了コードで決まります。
+
+```json
+{"errors": 0, "warnings": 3}
+```
+
+| 結果 | 意味 |
+| --- | --- |
+| `PASS` | `run` と `checker` が終了コード 0 で完了し、結果の JSON を読み取れました。成果物を指定した場合は回収も成功しています。 |
+| `FAIL-RUN` | `run` の実行、または SSH 作業ディレクトリの準備に失敗しました。`checker` は省略されます。 |
+| `FAIL-STAGE` | 入力の確認またはアップロードに失敗しました。`run` と `checker` は開始されません。 |
+| `FAIL` | `checker` が失敗したか、標準出力から結果の JSON を読み取れませんでした。 |
+| `FAIL-FETCH` | 実行とチェックは成功しましたが、成果物の回収に失敗しました。実行やチェックも失敗していた場合は、その結果を維持して回収エラーを表示します。 |
+| `SKIP` | 別のステップの失敗により、開始されませんでした。 |
+
+runner の終了コードは、全ステップ成功で `0`、ステップ失敗で `1`、引数や設定のエラーで `2` です。
