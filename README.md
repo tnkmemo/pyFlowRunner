@@ -4,12 +4,12 @@ YAML で定義したステップを、ローカルまたは SSH 接続先で実�
 
 ## セットアップ
 
-Python 3.8 以上と PyYAML が必要です。ローカル実行には Bash を使います。
+Python 3.8 以上が必要です。ローカル実行には Bash を使います。リポジトリ直下で以下を実行すると、依存ライブラリの PyYAML と `pyflowrunner` コマンドをインストールできます。
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install .
 ```
 
 ## ローカルで実行する
@@ -17,7 +17,7 @@ python -m pip install -r requirements.txt
 リポジトリに同梱の [steps.yaml](steps.yaml) で、`compile` ステップを実行できます。
 
 ```sh
-python runner.py steps.yaml --step compile
+pyflowrunner steps.yaml --step compile
 ```
 
 - `--step` には `compile,lint` のようにステップ名をカンマ区切りで指定できます。省略時は YAML の定義順で選択します。
@@ -71,7 +71,7 @@ command:
 ```
 
 ```sh
-python runner.py steps-ssh.yaml --step compile
+pyflowrunner steps-ssh.yaml --step compile
 ```
 
 - `ssh.host` と `ssh.workdir` は必須です。`host` にはホスト名や `~/.ssh/config` の接続先エイリアスを指定します。`workdir` には、接続ユーザーが書き込める既存ディレクトリの絶対パスを指定します。
