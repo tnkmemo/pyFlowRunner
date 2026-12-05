@@ -1,0 +1,12 @@
+output: output
+cfg:
+ design: sample
+ sdc: sample.sdc
+command:
+  compile:
+    run: examples/compile/run.sh $design $sdc
+    checker: examples/compile/checker.sh
+
+  lint:
+    run: examples/lint/run.sh
+    checker: examples/lint/checker.sh
