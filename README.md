@@ -12,6 +12,14 @@ python3 -m venv .venv
 python -m pip install .
 ```
 
+## サンプル YAML を生成する
+
+```sh
+pyflowrunner init
+```
+
+カレントディレクトリに `steps.yaml` を生成します。同名のファイルがある場合は上書きせず、エラーを表示します。生成した設定は同梱の `examples/compile/` を参照します。別のディレクトリで使う場合は、`run` と `checker` を手元のスクリプトのパスに変更してください。
+
 ## ローカルで実行する
 
 リポジトリに同梱の [steps.yaml](steps.yaml) で、`compile` ステップを実行できます。
