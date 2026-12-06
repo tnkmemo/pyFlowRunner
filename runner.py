@@ -16,6 +16,18 @@ from string import Template
 from typing import Optional
 
 
+SAMPLE_CONFIG = """\
+output: output
+cfg:
+  design: sample
+  sdc: sample.sdc
+command:
+  compile:
+    run: examples/compile/run.sh $design $sdc
+    checker: examples/compile/checker.sh
+"""
+
+
 @dataclass
 class StepResult:
     status: str
@@ -358,9 +370,32 @@ def load_ssh_step(scripts, step, source_dir, parser):
     )
 
 
-def main():
+def init_config(argv):
+    parser = argparse.ArgumentParser(
+        prog=f"{Path(sys.argv[0]).name} init",
+        description="Create a sample steps.yaml in the current directory.",
+    )
+    parser.parse_args(argv)
 
-    parser = argparse.ArgumentParser()
+    config = Path("steps.yaml")
+    try:
+        with config.open("x", encoding="utf-8") as stream:
+            stream.write(SAMPLE_CONFIG)
+    except FileExistsError:
+        parser.error(f"{config} already exists")
+    except OSError as exc:
+        parser.error(f"cannot create {config}: {exc}")
+
+    print(f"Created {config}")
+    return 0
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv[:1] == ["init"]:
+        return init_config(argv[1:])
+
+    parser = argparse.ArgumentParser(epilog="Use 'pyflowrunner init' to create a sample steps.yaml.")
     parser.add_argument("config", type=Path, help="Path to the steps YAML file")
     parser.add_argument(
         "--step",
@@ -372,7 +407,7 @@ def main():
         help="Maximum number of concurrent steps (default: 1)",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("-N/--jobs must be a positive integer")
 
