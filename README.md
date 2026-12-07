@@ -54,6 +54,31 @@ command:
 
 ローカルでは、スクリプトの相対パスは YAML ファイルのあるディレクトリを基準に解決します。スクリプトの作業ディレクトリは `<output>/<step>/` です。`run` の標準出力と標準エラーは `<output>/<step>/runner.<step>.log` に保存します。
 
+### 失敗時にログを渡して前のステップから再実行する
+
+```yaml
+output: output
+command:
+  coding:
+    run: scripts/coding.sh "${simulate.log}"
+    checker: scripts/check_coding.sh
+  compile:
+    run: scripts/compile.sh
+    checker: scripts/check_compile.sh
+  simulate:
+    run: scripts/simulate.sh
+    checker: scripts/check_simulate.sh
+    on_failure:
+      restart_from: coding
+      max_restarts: 2
+```
+
+`simulate` の checker が有効な結果 JSON を出して非ゼロ終了した場合、`coding` から同じ順序で実行し直します。`max_restarts` は最初の実行を除いた戻り回数で、上の例では最大 2 回です。戻り先は選択した実行順で失敗したステップより前に指定します。ログ参照と `on_failure` は直列実行（`--jobs 1`）で使います。
+
+`${simulate.log}` はローカルステップの引数で使えます。このフローで `simulate` が完了するまでは空文字、完了後は最新の `runner.simulate.log` の絶対パスに展開されます。参照されるログには checker の終了コード、標準出力、標準エラーも記録します。ログは各試行で上書きされるため、`coding.sh` は起動時に読み取ります。`simulate` は SSH ステップでも構いません。
+
+`coding.sh` は空引数なら初回の処理を行い、ログパスが渡されたら診断を読んで入力を修正できます。Codex を使う場合は、このスクリプトから呼び出します。
+
 ## SSH で実行する
 
 ローカルには OpenSSH の `ssh` と `scp` が必要です。ファイル転送には `scp -s` を使うため、接続先で SFTP が利用できる必要があります。接続先には Bash、`mktemp`、`mkdir` が必要です。
