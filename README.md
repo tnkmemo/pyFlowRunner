@@ -20,6 +20,8 @@ pyflowrunner init
 
 カレントディレクトリに `steps.yaml` を生成します。同名のファイルがある場合は上書きせず、エラーを表示します。生成した設定は同梱の `examples/compile/` を参照します。別のディレクトリで使う場合は、`run` と `checker` を手元のスクリプトのパスに変更してください。
 
+生成される YAML は「ステップ設定」の例と同じです。`cfg` で `design` を、`path` で `sdc` を定義します。
+
 ## ローカルで実行する
 
 リポジトリに同梱の [steps.yaml](steps.yaml) で、`compile` ステップを実行できます。
@@ -38,6 +40,8 @@ pyflowrunner steps.yaml --step compile
 output: output
 cfg:
   design: sample
+# Relative paths are resolved from the directory where pyflowrunner is launched.
+path:
   sdc: sample.sdc
 command:
   compile:
@@ -49,10 +53,13 @@ command:
 | --- | --- |
 | `output` | ローカルの出力先。相対パスは YAML ファイルのあるディレクトリが基準です。絶対パスも指定できます。 |
 | `cfg` | 任意の変数定義。文字列、数値、真偽値を指定できます。 |
+| `path` | 任意のパス変数定義。空でない文字列を指定します。相対パスは `pyflowrunner` の起動ディレクトリを基準に絶対パスに変換します。絶対パスはそのまま渡します。 |
 | `command` | ステップ名と設定の対応表。各ステップに `run` と `checker` が必要です。 |
-| `run` / `checker` | Bash で実行するスクリプトのパスと引数。空白を含む引数は引用符で囲めます。引数内の `$name` や `${name}` は `cfg` の値に展開されます。 |
+| `run` / `checker` | Bash で実行するスクリプトのパスと引数。空白を含む引数は引用符で囲めます。引数内の `$name` や `${name}` は `cfg` または `path` の値に展開されます。両方に同じ名前は指定できません。 |
 
 ローカルでは、スクリプトの相対パスは YAML ファイルのあるディレクトリを基準に解決します。スクリプトの作業ディレクトリは `<output>/<step>/` です。`run` の標準出力と標準エラーは `<output>/<step>/runner.<step>.log` に保存します。
+
+たとえば `/home/user/project` で `pyflowrunner config/steps.yaml` を実行すると、上の設定の `$sdc` は `/home/user/project/sample.sdc` に展開されます。
 
 ### 失敗時にログを渡して前のステップから再実行する
 
@@ -122,6 +129,8 @@ pyflowrunner steps-ssh.yaml --step compile
 | `artifacts` | 実行後に回収するファイルやディレクトリ。リモート作業ディレクトリを基準とし、相対パスを保ってローカルの `<output>/<step>/artifacts/` に保存します。 |
 
 `inputs` と `artifacts` は SSH ステップでのみ使える任意のリストです。ファイル名やディレクトリ名を個別に指定します。絶対パスと `..` を含むパスは設定エラーになります。
+
+SSH ステップでも `path` の相対パスはローカルの起動ディレクトリを基準に展開されます。接続先の作業ディレクトリからの相対パスを引数に渡す場合は、上の `sdc` の例のように `cfg` で定義します。ファイルの転送は `inputs` で指定します。
 
 `run` や `checker` が失敗した場合も成果物の回収を試みます。回収処理が完了すると、前回の成果物ディレクトリを今回回収できた内容で置き換えます。上の例では、実行ログが `output/compile/runner.compile.log` に、成果物が `output/compile/artifacts/compile.log` に保存されます。
 
