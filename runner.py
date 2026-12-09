@@ -11,6 +11,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path, PurePosixPath
 from queue import Empty, Queue
 from string import Template
@@ -667,7 +668,7 @@ def main():
         if restarts and len(set(steps)) != len(steps):
             parser.error("on_failure requires each selected step to appear once")
 
-    logdir = config.parent / output
+    logdir = config.parent / output / date.today().strftime("%m%d")
     try:
         logdir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
