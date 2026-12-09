@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 import argparse
 import json
+import math
 import re
 import shlex
 import shutil
@@ -9,11 +10,11 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from queue import Empty, Queue
 from string import Template
-from typing import Optional
+from typing import Dict, Optional, Union
 
 
 SAMPLE_CONFIG = """\
@@ -35,12 +36,19 @@ class CommandTemplate(Template):
 
 
 @dataclass
+class Metric:
+    value: Union[int, float]
+    unit: str = ""
+
+
+@dataclass
 class StepResult:
     status: str
     elapsed: float = 0
     errors: Optional[int] = None
     warnings: Optional[int] = None
     detail: str = ""
+    metrics: Dict[str, Metric] = field(default_factory=dict)
 
 
 @dataclass
@@ -237,6 +245,26 @@ def run_step(step, scripts, logdir, config=None, repair_attempts=0, log_checker=
         return StepResult("FAIL-RUN", time.perf_counter() - start, detail=str(exc))
 
 
+def parse_metrics(data):
+    if not isinstance(data, dict):
+        raise ValueError("metrics must be an object")
+
+    metrics = {}
+    for name, entry in data.items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"metric {name!r} must be an object")
+        value = entry.get("value")
+        if type(value) not in (int, float) or (
+            type(value) is float and not math.isfinite(value)
+        ):
+            raise ValueError(f"metric {name!r} value must be a finite number")
+        unit = entry.get("unit", "")
+        if not isinstance(unit, str):
+            raise ValueError(f"metric {name!r} unit must be a string")
+        metrics[name] = Metric(value, unit)
+    return metrics
+
+
 def execute_step(scripts, workdir, run_log, log, start, remote=False, log_checker=False):
     stdin = subprocess.DEVNULL if remote else None
     try:
@@ -267,11 +295,12 @@ def execute_step(scripts, workdir, run_log, log, start, remote=False, log_checke
         warnings = data["warnings"]
         if type(errors) is not int or type(warnings) is not int:
             raise ValueError("errors and warnings must be integers")
+        metrics = parse_metrics(data.get("metrics", {}))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return StepResult("FAIL", time.perf_counter() - start, detail=f"checker: {exc}")
 
     status = "PASS" if checker.returncode == 0 else "FAIL"
-    return StepResult(status, time.perf_counter() - start, errors, warnings)
+    return StepResult(status, time.perf_counter() - start, errors, warnings, metrics=metrics)
 
 
 def count_text(count):
@@ -673,6 +702,9 @@ def main():
             f"{count_text(result.warnings):5} "
             f"{elapsed}"
         )
+        for name, metric in result.metrics.items():
+            unit = f" {metric.unit}" if metric.unit else ""
+            print(f"  {name} = {metric.value}{unit}")
 
     print("-" * 60)
 

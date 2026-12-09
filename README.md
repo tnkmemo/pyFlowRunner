@@ -136,11 +136,27 @@ SSH ステップでも `path` の相対パスはローカルの起動ディレ�
 
 ## 結果の判定
 
-`checker` は標準出力に JSON を出力します。`errors` と `warnings` は整数で、合否は `checker` の終了コードで決まります。
+`checker` は標準出力に JSON オブジェクトを1つ出力します。`errors` と `warnings` は必須の整数で、合否は `checker` の終了コードで決まります。
 
 ```json
 {"errors": 0, "warnings": 3}
 ```
+
+PPA などの測定値を返す場合は、指標名をキーとする任意の `metrics` オブジェクトを追加できます。各指標の `value` は有限の数値で、`unit` は省略可能な文字列です。取得できなかった指標は省略してください。
+
+```json
+{
+  "errors": 0,
+  "warnings": 0,
+  "metrics": {
+    "worst_slack": {"value": -0.08, "unit": "ns"},
+    "total_power": {"value": 12.4, "unit": "mW"},
+    "cell_area": {"value": 0.36, "unit": "mm²"}
+  }
+}
+```
+
+測定値は最終サマリーの各ステップの下に表示されます。有効な結果を出力した checker が非ゼロ終了した場合も測定値は表示されます。閾値を使う場合は checker 側で判定してください。`metrics` の形式が不正な場合は `FAIL` になります。`TOTAL` はエラー数・警告数・所要時間を表示します。
 
 | 結果 | 意味 |
 | --- | --- |
