@@ -569,27 +569,38 @@ def main():
     if not isinstance(output, str) or not output.strip():
         parser.error(f"output in {config} must be a directory path")
 
-    variables = settings.get("cfg", {})
+    variables = settings.get("cfg")
+    if variables is None:
+        variables = {}
     if not isinstance(variables, dict) or not all(
-        isinstance(name, str) and isinstance(value, (str, int, float, bool))
+        isinstance(name, str) and (value is None or isinstance(value, (str, int, float, bool)))
         for name, value in variables.items()
     ):
         parser.error(f"cfg in {config} must be a mapping of names to scalar values")
+    variables = {name: "" if value is None else value for name, value in variables.items()}
 
-    paths = settings.get("path", {})
+    paths = settings.get("path")
+    if paths is None:
+        paths = {}
     if not isinstance(paths, dict) or not all(
-        isinstance(name, str) and isinstance(value, str) and value.strip() and "\x00" not in value
+        isinstance(name, str)
+        and (
+            value in (None, "")
+            or isinstance(value, str) and value.strip() and "\x00" not in value
+        )
         for name, value in paths.items()
     ):
-        parser.error(f"path in {config} must be a mapping of names to nonempty path strings")
+        parser.error(f"path in {config} must be a mapping of names to paths, empty strings, or null")
     duplicates = variables.keys() & paths.keys()
     if duplicates:
         parser.error(f"cfg and path in {config} share variable names: {', '.join(sorted(duplicates))}")
     launch_dir = Path.cwd()
-    path_values = {
-        name: value if Path(value).is_absolute() else str(launch_dir / value)
-        for name, value in paths.items()
-    }
+    path_values = {}
+    for name, value in paths.items():
+        if value in (None, ""):
+            path_values[name] = ""
+        else:
+            path_values[name] = value if Path(value).is_absolute() else str(launch_dir / value)
 
     step_configs = settings.get("command")
     if not isinstance(step_configs, dict) or not all(
