@@ -11,7 +11,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from queue import Empty, Queue
 from string import Template
@@ -28,7 +28,7 @@ path:
 command:
   compile:
     run: examples/compile/run.sh $design $sdc
-    checker: examples/compile/checker.sh
+    check: examples/compile/check.sh
 """
 
 
@@ -178,7 +178,7 @@ def execute_ssh_step(scripts, remote, workdir, run_log, log, start, log_checker)
                           detail=f"input transfer failed, log: {run_log}")
 
     result = execute_step(
-        {key: remote.shell_command(scripts[key]) for key in ("run", "checker")},
+        {key: remote.shell_command(scripts[key]) for key in ("run", "check")},
         workdir, run_log, log, start, remote=True, log_checker=log_checker,
     )
     try:
@@ -284,7 +284,7 @@ def execute_step(scripts, workdir, run_log, log, start, remote=False, log_checke
 
     try:
         checker = subprocess.run(
-            scripts["checker"], cwd=workdir, stdin=stdin, capture_output=True, text=True
+            scripts["check"], cwd=workdir, stdin=stdin, capture_output=True, text=True
         )
         if log_checker:
             print(f"Checker exit code: {checker.returncode}", file=log)
@@ -356,7 +356,7 @@ class StepProgress:
         self.live_lines = live_lines
 
 
-def run_steps(steps, commands, logdir, jobs, config=None, repair_attempts=0):
+def run_steps(steps, commands, logdir, jobs, report, config=None, repair_attempts=0):
     results = [StepResult("SKIP") for _ in steps]
     active = {}
     completed = Queue()
@@ -399,24 +399,23 @@ def run_steps(steps, commands, logdir, jobs, config=None, repair_attempts=0):
             result = future.result()
             results[index] = result
             failed = failed or result.status != "PASS"
+            report(step_line(steps, index, result), terminal=progress is None)
+            if result.detail:
+                report(f"  {result.detail}", terminal=progress is None)
             if progress:
                 progress.refresh(active, next_index)
-            else:
-                print(step_line(steps, index, result), flush=True)
-                if result.detail:
-                    print(f"  {result.detail}", flush=True)
 
     return results, failed
 
 
-def run_steps_with_restarts(steps, commands, logdir, values, log_sources, restarts):
+def run_steps_with_restarts(steps, commands, logdir, values, log_sources, restarts, report):
     results = [StepResult("SKIP") for _ in steps]
     restart_counts = dict.fromkeys(restarts, 0)
     index = 0
     while index < len(steps):
         step = steps[index]
         scripts = commands[step].copy()
-        for key in ("run", "checker"):
+        for key in ("run", "check"):
             scripts[key] = [
                 arg.substitute(values) if isinstance(arg, CommandTemplate) else arg
                 for arg in scripts[key]
@@ -425,9 +424,9 @@ def run_steps_with_restarts(steps, commands, logdir, values, log_sources, restar
         results[index] = result
         if step in log_sources and result.status in ("PASS", "FAIL"):
             values[f"{step}.log"] = str(logdir / step / f"runner.{step}.log")
-        print(step_line(steps, index, result), flush=True)
+        report(step_line(steps, index, result))
         if result.detail:
-            print(f"  {result.detail}", flush=True)
+            report(f"  {result.detail}")
         if result.status == "PASS":
             index += 1
             continue
@@ -436,10 +435,10 @@ def run_steps_with_restarts(steps, commands, logdir, values, log_sources, restar
 
         target, limit = restarts[step]
         if restart_counts[step] >= limit:
-            print(f"  Restart limit reached for {step} ({limit})", flush=True)
+            report(f"  Restart limit reached for {step} ({limit})")
             return results, True
         restart_counts[step] += 1
-        print(f"  Restarting from {steps[target]} ({restart_counts[step]}/{limit})", flush=True)
+        report(f"  Restarting from {steps[target]} ({restart_counts[step]}/{limit})")
         for retry_index in range(target, index + 1):
             results[retry_index] = StepResult("SKIP")
         index = target
@@ -626,9 +625,9 @@ def main():
         scripts = step_configs[step]
         if not isinstance(scripts, dict) or not all(
             isinstance(scripts.get(key), str) and scripts[key].strip()
-            for key in ("run", "checker")
+            for key in ("run", "check")
         ):
-            parser.error(f"step {step!r} in {config} requires run and checker commands")
+            parser.error(f"step {step!r} in {config} requires run and check commands")
 
         commands[step] = {}
         if "on_failure" in scripts:
@@ -638,7 +637,7 @@ def main():
         elif "inputs" in scripts or "artifacts" in scripts:
             parser.error(f"{step}.inputs and {step}.artifacts require ssh")
 
-        for key in ("run", "checker"):
+        for key in ("run", "check"):
             try:
                 script, *arguments = shlex.split(scripts[key])
                 if not script:
@@ -679,55 +678,72 @@ def main():
         if restarts and len(set(steps)) != len(steps):
             parser.error("on_failure requires each selected step to appear once")
 
-    logdir = launch_dir / output / date.today().strftime("%m%d")
+    started_at = datetime.now().astimezone()
+    logdir = launch_dir / output / started_at.strftime("%m%d")
     try:
         logdir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         parser.error(f"cannot create output directory {logdir}: {exc}")
 
-    total_start = time.perf_counter()
-    if log_sources or restarts:
-        results, failed = run_steps_with_restarts(steps, commands, logdir, values, log_sources, restarts)
-    else:
-        results, failed = run_steps(steps, commands, logdir, args.jobs, config, args.repair_attempts)
-    total_time = time.perf_counter() - total_start
-    total_err = sum(result.errors or 0 for result in results)
-    total_warn = sum(result.warnings or 0 for result in results)
+    runner_log_path = logdir / "runner.log"
+    if runner_log_path.name in steps:
+        parser.error(f"step name {runner_log_path.name!r} is reserved for the runner log")
+    try:
+        runner_log = runner_log_path.open("a", encoding="utf-8", buffering=1)
+    except OSError as exc:
+        parser.error(f"cannot open runner log {runner_log_path}: {exc}")
 
-    print()
-    print("-" * 60)
-    print(
-        f"{'STEP':10} "
-        f"{'RESULT':10} "
-        f"{'ERR':5} "
-        f"{'WARN':5} "
-        f"{'TIME'}"
-    )
-    print("-" * 60)
+    with runner_log:
+        def report(line="", *, terminal=True):
+            print(line, file=runner_log)
+            if terminal:
+                print(line, flush=True)
 
-    for step, result in zip(steps, results):
-        elapsed = "-" if result.status == "SKIP" else f"{int(result.elapsed)}s"
-        print(
-            f"{step:10} "
-            f"{result.status:10} "
-            f"{count_text(result.errors):5} "
-            f"{count_text(result.warnings):5} "
-            f"{elapsed}"
+        report(f"\n[{started_at.isoformat(timespec='seconds')}] {config}", terminal=False)
+
+        total_start = time.perf_counter()
+        if log_sources or restarts:
+            results, failed = run_steps_with_restarts(steps, commands, logdir, values, log_sources, restarts, report)
+        else:
+            results, failed = run_steps(steps, commands, logdir, args.jobs, report, config, args.repair_attempts)
+        total_time = time.perf_counter() - total_start
+        total_err = sum(result.errors or 0 for result in results)
+        total_warn = sum(result.warnings or 0 for result in results)
+
+        report()
+        report("-" * 60)
+        report(
+            f"{'STEP':10} "
+            f"{'RESULT':10} "
+            f"{'ERR':5} "
+            f"{'WARN':5} "
+            f"{'TIME'}"
         )
-        for name, metric in result.metrics.items():
-            unit = f" {metric.unit}" if metric.unit else ""
-            print(f"  {name} = {metric.value}{unit}")
+        report("-" * 60)
 
-    print("-" * 60)
+        for step, result in zip(steps, results):
+            elapsed = "-" if result.status == "SKIP" else f"{int(result.elapsed)}s"
+            report(
+                f"{step:10} "
+                f"{result.status:10} "
+                f"{count_text(result.errors):5} "
+                f"{count_text(result.warnings):5} "
+                f"{elapsed}"
+            )
+            for name, metric in result.metrics.items():
+                unit = f" {metric.unit}" if metric.unit else ""
+                report(f"  {name} = {metric.value}{unit}")
 
-    print(
-        f"TOTAL      "
-        f"{'':10} "
-        f"{total_err:5} "
-        f"{total_warn:5} "
-        f"{int(total_time)}s"
-    )
-    return int(failed)
+        report("-" * 60)
+
+        report(
+            f"TOTAL      "
+            f"{'':10} "
+            f"{total_err:5} "
+            f"{total_warn:5} "
+            f"{int(total_time)}s"
+        )
+        return int(failed)
 
 
 if __name__ == "__main__":

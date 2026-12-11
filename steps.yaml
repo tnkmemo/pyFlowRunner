@@ -6,8 +6,8 @@ path:
 command:
   compile:
     run: examples/compile/run.sh $design $sdc
-    checker: examples/compile/checker.sh
+    check: examples/compile/check.sh
 
   lint:
     run: examples/lint/run.sh
-    checker: examples/lint/checker.sh
+    check: examples/lint/check.sh
