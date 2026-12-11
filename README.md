@@ -59,6 +59,8 @@ command:
 
 ローカルでは、スクリプトの相対パスは YAML ファイルのあるディレクトリを基準に解決します。スクリプトの作業ディレクトリは `<output>/MMDD/<step>/` です。`run` の標準出力と標準エラーは `<output>/MMDD/<step>/runner.<step>.log` に保存します。
 
+ランナーはステップの結果、再実行の通知、最終サマリーを `<output>/MMDD/runner.log` に追記します。各実行の先頭に開始日時と設定ファイルのパスを記録します。
+
 たとえば `/home/user/project` で `pyflowrunner config/steps.yaml` を実行すると、上の設定の `$sdc` は `/home/user/project/sample.sdc` に展開されます。
 
 ### 失敗時にログを渡して前のステップから再実行する
