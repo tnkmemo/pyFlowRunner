@@ -28,7 +28,7 @@ path:
 command:
   compile:
     run: examples/compile/run.sh $design $sdc
-    checker: examples/compile/checker.sh
+    check: examples/compile/check.sh
 """
 
 
@@ -178,7 +178,7 @@ def execute_ssh_step(scripts, remote, workdir, run_log, log, start, log_checker)
                           detail=f"input transfer failed, log: {run_log}")
 
     result = execute_step(
-        {key: remote.shell_command(scripts[key]) for key in ("run", "checker")},
+        {key: remote.shell_command(scripts[key]) for key in ("run", "check")},
         workdir, run_log, log, start, remote=True, log_checker=log_checker,
     )
     try:
@@ -284,7 +284,7 @@ def execute_step(scripts, workdir, run_log, log, start, remote=False, log_checke
 
     try:
         checker = subprocess.run(
-            scripts["checker"], cwd=workdir, stdin=stdin, capture_output=True, text=True
+            scripts["check"], cwd=workdir, stdin=stdin, capture_output=True, text=True
         )
         if log_checker:
             print(f"Checker exit code: {checker.returncode}", file=log)
@@ -416,7 +416,7 @@ def run_steps_with_restarts(steps, commands, logdir, values, log_sources, restar
     while index < len(steps):
         step = steps[index]
         scripts = commands[step].copy()
-        for key in ("run", "checker"):
+        for key in ("run", "check"):
             scripts[key] = [
                 arg.substitute(values) if isinstance(arg, CommandTemplate) else arg
                 for arg in scripts[key]
@@ -626,9 +626,9 @@ def main():
         scripts = step_configs[step]
         if not isinstance(scripts, dict) or not all(
             isinstance(scripts.get(key), str) and scripts[key].strip()
-            for key in ("run", "checker")
+            for key in ("run", "check")
         ):
-            parser.error(f"step {step!r} in {config} requires run and checker commands")
+            parser.error(f"step {step!r} in {config} requires run and check commands")
 
         commands[step] = {}
         if "on_failure" in scripts:
@@ -638,7 +638,7 @@ def main():
         elif "inputs" in scripts or "artifacts" in scripts:
             parser.error(f"{step}.inputs and {step}.artifacts require ssh")
 
-        for key in ("run", "checker"):
+        for key in ("run", "check"):
             try:
                 script, *arguments = shlex.split(scripts[key])
                 if not script:
