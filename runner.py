@@ -679,7 +679,7 @@ def main():
         if restarts and len(set(steps)) != len(steps):
             parser.error("on_failure requires each selected step to appear once")
 
-    logdir = config.parent / output / date.today().strftime("%m%d")
+    logdir = launch_dir / output / date.today().strftime("%m%d")
     try:
         logdir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
